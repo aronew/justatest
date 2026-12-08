@@ -1,8 +1,16 @@
 # Hit Lab
 
-A browser prototype for the core of a roguelite platform fighter. You are a capsule
-on a floating stage; enemies drop in by the wave, and you knock them off the screen
-or into each other. There are no upgrades or progression between runs yet.
+A browser prototype of a platform-fighter metroidvania. You are a capsule climbing a
+tower of connected rooms. Nothing has a health bar: hits add damage, damage makes
+things fly further, and what kills is the landing, against a wall, a ceiling, the
+floor, a bed of spikes or another enemy.
+
+Three modes share the same combat:
+
+- **Tower**: the main game. 32 rooms in two regions, with locked doors, sealed
+  arenas, shrines, charms, two bosses and two relics. Progress is saved in the browser.
+- **Arena**: the original endless waves on a floating stage, three stocks.
+- **Dojo**: a training dummy, damage presets and hitbox display.
 
 ## Run it
 
@@ -15,30 +23,70 @@ Open `index.html` in a browser. There is no build step and no dependencies.
 | Move | A / D or arrow keys | Left stick / d-pad |
 | Jump, double jump | W, Up or Space | A |
 | Dash (ground or air) | Shift | Bumpers / triggers |
-| Fast fall, drop through a platform | S or Down | Down |
+| Fast fall, drop through a ledge, use a waystone | S or Down | Down |
 | Jab string (press three times) | J or Z | X |
 | Launcher | K or X | Y |
 | Smash (hold to charge) | L or C | B |
 | Air: spin / up kick / dive | J / K / L while airborne | X / Y / B |
 
-Other keys: `T` switches between waves and training, `R` restarts the run (or resets
-the dummy in training), `P` pauses, `M` mutes. In training, `1`-`4` set the dummy's
-damage to 0 / 60 / 120 / 180 and `H` shows hitboxes and the blast lines. Touch devices
-get on-screen buttons.
+Other keys: `T` cycles tower, dojo and arena. `P` pauses (in the tower the pause screen
+lists your charms, and `N` there abandons the climb and starts over). `M` mutes. In the
+arena `R` restarts. In the dojo `R` resets the dummy, `1`-`4` set its damage to
+0 / 60 / 120 / 180 and `H` shows hitboxes. Touch devices get on-screen buttons.
 
 ## How the combat works
 
 - Hits add damage to an enemy. Launch speed is `(base + growth x damage) x weight`, so
   the same move sends it further as damage climbs, and light enemies fly further.
-- An enemy is KO'd when it crosses a blast line off-screen. Enemies try to recover
-  with an air jump, so a weak launch at low damage will not kill.
 - A launched enemy that flies into another one damages it and passes the launch on.
 - Jabs cancel into the launcher or smash on hit; the launcher and aerials cancel into
   a jump on hit; the dive bounces you back up and spikes its target into the floor.
-- You have your own damage and three stocks. Enemies flash white before they attack,
-  and a dash passes through attacks for its first few frames.
-- The last enemy of a wave gets the full kill treatment: freeze, black-and-white
-  impact frames, slow motion on release. Kills mid-wave are quicker.
+- Enemies flash white before they attack, and a dash passes through attacks for its
+  first few frames.
+- The last enemy standing gets the full kill treatment: freeze, black-and-white
+  impact frames, slow motion on release. Other kills are quicker.
+
+### Kills in the tower
+
+Rooms are closed, so there are no blast lines. A tumbling enemy that meets a surface
+dies if the impact is hard enough. The impact counts as the slower of its speed into
+the surface and what is left of the launch (which fades as it flies), so a pop-up
+followed by a fall does not kill, and a smash next to a wall kills far sooner than one
+in the middle of a room.
+
+- The fatal impact is 11.5 px/frame for most enemies, and drops as their damage passes
+  60%. As a guide, an uncharged smash kills a grunt from about 30% next to a wall, 90%
+  from mid-room, and a dive kills from about 90% anywhere.
+- Softer impacts add damage and keep the combo going.
+- Spikes kill anything that is launched, knocked down or above 40%.
+- An enemy knocked out of the room through an open door is gone.
+- The same rules apply to you (your fatal impact starts at 10.5). Touching spikes on
+  your own costs 12% and puts you back on safe ground; being knocked onto them above
+  60% is a death. Dying returns you to the last shrine at 0% with the rooms refilled.
+
+In the arena and dojo the old rule still holds: an enemy is KO'd when it crosses a
+blast line off-screen.
+
+## The tower
+
+| Thing | What it does |
+|---|---|
+| Doors | Walk off the side of a room, jump up through a ceiling opening, or drop through the ledge over a floor opening. Unvisited exits glow. |
+| Cracked walls | Break under any attack. |
+| Seals | Break only once you hold the matching relic. |
+| Arenas | The doors shut and three waves drop in. Clearing one heals 30% and offers a choice of three charms. |
+| Shrines (green) | Clear your damage, set your return point, and refill the rooms. |
+| Waystones (cyan) | Light two, then press down at one to travel to the other. |
+| Candles and urns | Break them for the odd healing wisp. |
+| Bosses | They do not flinch. Heavy hits fill a guard gauge; break it and they can be launched for a few seconds and take full damage. Once the bar is full, any heavy hit finishes them. |
+
+Relics come from bosses: **Sky Step** (a third jump) and **Stormcall** (a full-charge
+smash throws a shockwave). Each also breaks one kind of seal.
+
+Charms are passive perks (`src/charms.js`): damage under conditions (low or high
+damage, in the air, against fresh or airborne enemies, after a kill, after a dodge),
+speed after a kill, healing on kills or revenge hits, a ward that blocks a hit, and
+two that change the rules for walls and for enemies thrown into each other.
 
 ## Enemies
 
@@ -47,23 +95,55 @@ get on-screen buttons.
 | Grunt (blue) | Walks up and swipes. |
 | Hopper (green) | Small and fast, leaps at you. Light, so it flies a long way when hit. |
 | Brute (purple) | Heavy. Jabs and light aerials do not flinch it until it reaches 60% or is already reeling; its slam hits both sides. |
+| Charger (orange) | Its shield stops jabs from the front. Dashes a long way; a dash that ends in a wall stuns it. |
+| Archer (yellow) | Keeps its distance and fires bolts. Dodge them, or hit them back. |
+| Swooper (pink) | Sleeps on the ceiling, wakes when you come close and dives through you. Frail. |
+| The Warden, the Bellkeeper | Region bosses: sweep, charge, leap, and for the Bellkeeper a volley of bolts. Faster in their second half. |
 
-Only a limited number of enemies attack at once; the rest hang back. That number, the
-wave sizes and the mix of types all grow with the wave count (`nextWave` and `waveList`
-in `src/main.js`).
+Tower enemies stand guard or patrol until they see you, then alert their pack. Only a
+few attack at once; the rest hang back.
+
+## The world is generated
+
+`src/world-data.js` is built by `tools/build-world.js` from the
+gothic-action-metroidvania-kit skill (its world and room generators and its measured
+encounter numbers). The tool rewrites the kit's movement profile with this game's jump
+and dash, asks the kit for a world that grows upward, builds each room, then adds what
+the kit does not: one-way rungs under ceiling doors that the hero could not otherwise
+reach, arena rooms, altar and spawn spots, and safe ground under anything the kit
+placed in a spike pit.
+
+```bash
+node tools/build-world.js --kit <path to the kit's skill folder> --seed 16
+```
+
+```bash
+node tools/check-world.js
+```
+
+The second command needs Playwright. It loads the game headless and runs a movement
+search with the real player physics in every room, and fails if any door, shrine,
+waystone or altar cannot be reached from any door. Run it after every rebuild: the
+kit's own proof only covers one starting door per room. A new seed makes a new tower
+and discards saved progress.
 
 ## Layout
 
 | File | Contents |
 |---|---|
-| `src/moves.js` | Frame data for the player's attacks and the enemy type definitions |
+| `src/moves.js` | Frame data for the player's attacks, enemy types, boss moves |
 | `src/fighter.js` | Shared movement and launch physics, and the player controller |
-| `src/enemies.js` | Enemy AI, launched-enemy physics and enemy-on-enemy collisions |
+| `src/enemies.js` | Enemy and boss AI, launched-enemy physics, enemy-on-enemy collisions |
+| `src/tiles.js` | Tile grid for tower rooms: collision, walkable spans, queries |
+| `src/tower.js` | Rooms, doors and locks, the impact kill rule, arenas, bosses, shrines, altars, saving |
+| `src/charms.js` | Charm list and their effects |
+| `src/world-data.js` | The generated tower (do not edit by hand) |
 | `src/fx.js` | Particles, slash arcs, rings, lightning, trails, impact frames |
-| `src/render.js` | Scene drawing, the bloom pass and the HUD |
+| `src/render.js` | Scene and room drawing, the bloom pass, the HUD and minimap |
 | `src/audio.js` | Synthesised sound effects (WebAudio, no audio files) |
 | `src/input.js` | Keyboard, gamepad and touch with input buffering |
 | `src/main.js` | Game state, hit resolution, waves, hit-stop, camera and the main loop |
+| `tools/` | World builder and world checker |
 
-Most tuning lives in `src/moves.js` and the `PHYS` / `LAUNCH` tables at the top of
-`src/fighter.js`.
+Most tuning lives in `src/moves.js`, the `PHYS` / `LAUNCH` tables at the top of
+`src/fighter.js`, and `SPLAT` / `REGIONS` at the top of `src/tower.js`.

@@ -144,6 +144,33 @@ const Sfx = (() => {
       tone('sawtooth', 330, 320, 0.3, 0.14, 0.5); tone('sawtooth', 262, 255, 0.3, 0.14, 0.8); tone('sawtooth', 196, 98, 0.9, 0.16, 1.1);
     },
 
+    // tower sounds
+    alert() { tone('square', 740, 1110, 0.07, 0.06); tone('square', 1110, 1480, 0.09, 0.05, 0.06); },
+    splat(speed) {
+      const v = clamp(speed / 12, 0.4, 1.2);
+      tone('sine', 140, 36, 0.22, 0.75 * v);
+      noise(0.16, 0.5 * v, 'lowpass', 2600, 240, 0.8);
+      noise(0.05, 0.25 * v, 'highpass', 3000, 5000);
+    },
+    door() { noise(0.22, 0.12, 'bandpass', 400, 1600, 0.8); tone('sine', 180, 260, 0.18, 0.08); },
+    shoot() { tone('square', 1200, 500, 0.1, 0.07); noise(0.08, 0.1, 'bandpass', 2400, 900, 2); },
+    gate() { tone('sawtooth', 110, 60, 0.4, 0.22); noise(0.3, 0.35, 'lowpass', 1800, 200, 0.8); tone('square', 420, 380, 0.08, 0.08, 0.02); },
+    breakWall() { noise(0.5, 0.6, 'lowpass', 3000, 160, 0.6); tone('sine', 110, 32, 0.45, 0.8); noise(0.2, 0.25, 'highpass', 2500, 1200, 0.7, 0.03); },
+    propBreak() { noise(0.1, 0.22, 'highpass', 3400, 1800, 0.9); tone('triangle', 1500, 700, 0.07, 0.07); },
+    pickup() { tone('triangle', 660, 660, 0.09, 0.14); tone('triangle', 990, 990, 0.16, 0.14, 0.07); },
+    relic() {
+      tone('triangle', 392, 392, 0.18, 0.16); tone('triangle', 523, 523, 0.18, 0.16, 0.12);
+      tone('triangle', 659, 659, 0.18, 0.16, 0.24); tone('triangle', 784, 784, 0.6, 0.18, 0.36);
+      tone('sine', 196, 196, 0.9, 0.2, 0.36);
+    },
+    shrine() { tone('sine', 440, 660, 0.5, 0.14); tone('sine', 660, 880, 0.6, 0.1, 0.15); tone('triangle', 1320, 1320, 0.5, 0.05, 0.3); },
+    ward() { tone('triangle', 880, 220, 0.4, 0.2); noise(0.3, 0.2, 'bandpass', 2000, 600, 2); },
+    bossRoar() { tone('sawtooth', 90, 46, 1.1, 0.35); tone('sawtooth', 93, 44, 1.1, 0.3); noise(0.9, 0.3, 'lowpass', 900, 120, 0.7); },
+    guardBreak() {
+      noise(0.35, 0.6, 'highpass', 2200, 900, 0.8); tone('square', 1568, 392, 0.3, 0.14);
+      tone('sine', 160, 40, 0.5, 0.8); noise(0.5, 0.4, 'lowpass', 4000, 300, 0.7);
+    },
+
     jump(second) {
       tone('sine', second ? 420 : 300, second ? 760 : 520, 0.08, 0.14);
       noise(0.06, 0.05, 'highpass', 1800, 3000);

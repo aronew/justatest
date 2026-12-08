@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Hit Lab</title>
-<meta name="claude:search" content="Hit Lab is a browser prototype of a roguelite platform fighter, an arena brawler. You control a red capsule on a floating stage and fight waves of capsule enemies with jabs, a launcher, aerials, a dive and a chargeable smash; damage percent raises knockback until a hit sends an enemy off the screen, and launched enemies knock into each other. Dark arena with glowing slash arcs, sparks, hit-stop, black-and-white impact frames and screen shake. Includes a training mode. Keyboard, gamepad and touch controls.">
+<meta name="claude:search" content="Hit Lab is a browser prototype of a platform-fighter metroidvania. You control a red capsule climbing a tower of connected rooms and fight capsule enemies with jabs, a launcher, aerials, a dive and a chargeable smash; damage percent raises knockback, and enemies die when thrown hard into walls, ceilings, spikes or each other. Sealed arenas with waves, two bosses with a guard to break, shrines, charms, relics and a minimap. Glowing slash arcs, sparks, hit-stop, black-and-white impact frames and screen shake. Also has a wave arena and a training dojo. Keyboard, gamepad and touch controls.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Anton&display=swap" rel="stylesheet">
@@ -46,6 +46,7 @@
   #touch .sys { top: max(10px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); width: auto; height: 34px;
     border-radius: 17px; padding: 0 14px; font-size: 12px; }
   #touch .sys2 { right: calc(max(14px, env(safe-area-inset-right)) + 84px); }
+  #touch .sys3 { right: calc(max(14px, env(safe-area-inset-right)) + 190px); }
   @media (pointer: coarse) {
     #touch { display: block; }
     .keys { display: none; }
@@ -67,10 +68,11 @@
     <button class="smash" data-act="smash">SMASH</button>
     <button class="sys" data-sys="KeyT">MODE</button>
     <button class="sys sys2" data-sys="KeyR">RESTART</button>
+    <button class="sys sys3" data-sys="KeyP">PAUSE</button>
   </div>
   <div id="start">
     <h1>HIT LAB</h1>
-    <p>Enemies drop in by the wave. Every hit raises their damage, and the higher it gets the further they fly. Knock them off the screen, or into each other.</p>
+    <p>Climb the tower. Every hit raises an enemy's damage, and the higher it gets the further they fly. Throw them into walls, ceilings, spikes and each other.</p>
     <table class="keys">
       <tr><td>A / D</td><td>move</td><td>W / Space</td><td>jump (twice)</td></tr>
       <tr><td>J</td><td>jab, three times for a string</td><td>Shift</td><td>dash, dodges attacks</td></tr>
@@ -80,8 +82,10 @@
     <p class="keys">Arrow keys with Z / X / C work too, and so does a gamepad.</p>
     <p class="touchnote">Use the on-screen buttons. In the air, JAB spins, LAUNCH kicks upward and SMASH dives. DASH dodges attacks.</p>
     <div class="row">
-      <button class="go" type="button" data-start="waves">FIGHT</button>
-      <button class="go alt" type="button" data-start="training">TRAINING</button>
+      <button class="go" type="button" data-start="tower" id="climb">CLIMB</button>
+      <button class="go alt" type="button" data-start="new" id="newclimb" hidden>NEW CLIMB</button>
+      <button class="go alt" type="button" data-start="waves">ARENA</button>
+      <button class="go alt" type="button" data-start="training">DOJO</button>
     </div>
   </div>
 </div>
@@ -90,8 +94,12 @@
 <script src="src/input.js"></script>
 <script src="src/audio.js"></script>
 <script src="src/fx.js"></script>
+<script src="src/tiles.js"></script>
+<script src="src/world-data.js"></script>
+<script src="src/charms.js"></script>
 <script src="src/fighter.js"></script>
 <script src="src/enemies.js"></script>
+<script src="src/tower.js"></script>
 <script src="src/render.js"></script>
 <script src="src/main.js"></script>
 </body>

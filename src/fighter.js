@@ -18,7 +18,8 @@ function makeFighter(x, y, opts) {
     x, y, px: x, py: y, vx: 0, vy: 0, facing: 1,
     hw: 22, h: 92, weight: 1,
     grounded: false, ground: null, justLanded: false, landSpeed: 0, hitWall: 0,
-    coyote: 0, jumps: 2, boost: 0, jumped: 0, dropT: 0, jumpHeld: false, passSoft: false,
+    coyote: 0, jumps: 2, airJumps: 1, boost: 0, jumped: 0, dropT: 0, jumpHeld: false, passSoft: false,
+    hitCeil: 0, wallV: 0, launchV: 0, speedMul: 1,
     dashT: 0, dashCd: 0, airDash: true, dashDir: 1, dodge: 0,
     move: null, mf: 0, mphase: '', charge: 0, moveHit: false, hitIds: null, diving: false, diveRec: 0, chargeFlashed: false,
     landLag: 0,
@@ -29,8 +30,9 @@ function makeFighter(x, y, opts) {
   }, opts);
 }
 
-// Moves a fighter by its velocity and resolves it against the stage.
+// Moves a fighter by its velocity and resolves it against the stage (or the tower room's tiles).
 function moveAndCollide(f) {
+  if (Tiles.on) { moveTiles(f); return; }
   const wasGrounded = f.grounded;
   f.x += f.vx; f.y += f.vy;
   f.justLanded = false; f.hitWall = 0; f.landSpeed = 0;
@@ -71,12 +73,14 @@ function launchStep(s) {
   s.vx *= LAUNCH.DRAG_X;
   s.vy = s.vy * LAUNCH.DRAG_Y + LAUNCH.GRAV;
   if (s.vy > LAUNCH.MAXFALL) s.vy = LAUNCH.MAXFALL;
+  if (s.launchV) s.launchV *= LAUNCH.DRAG_X;      // how much of the original knockback is left, for wall impacts
 }
 
 // One frame of an enemy steering itself back to the stage: around the ledge if it
 // is below the stage, otherwise toward the middle, spending its air jump and then
 // its boost (if it has one) to regain height.
 function recoverStep(s) {
+  if (Tiles.on) { s.vx *= 0.96; s.vy = Math.min(s.vy + 0.55, 14); return; }   // in a room there is nowhere to recover to: just fall
   let want = 0;
   if (s.y > STAGE.y + 2) {
     const edge = s.x < CENTER_X ? STAGE.x0 - 34 : STAGE.x1 + 34;
@@ -94,6 +98,7 @@ function recoverStep(s) {
 
 // Frames until this launch carries an enemy past a blast line, or 0 if it survives.
 function predictKO(d) {
+  if (Tiles.on) return Tower.predict(d);
   const s = { x: d.x, y: d.y, vx: d.vx, vy: d.vy, hitstun: d.hitstun, jumps: d.jumps, boost: d.boost, drift: d.drift };
   for (let i = 1; i <= 320; i++) {
     const py = s.y;
@@ -133,8 +138,8 @@ function endMove(p) {
 function doJump(p) {
   Input.consume('jump');
   const air = !(p.grounded || p.coyote > 0);
-  if (air) { if (p.jumps <= 0) return false; p.jumps = 0; p.vy = PHYS.DJUMP; }
-  else { p.jumps = 1; p.vy = PHYS.JUMP; }
+  if (air) { if (p.jumps <= 0) return false; p.jumps--; p.vy = PHYS.DJUMP; }
+  else { p.jumps = p.airJumps; p.vy = PHYS.JUMP; }
   p.grounded = false; p.coyote = 0; p.jumpHeld = true;
   p.sx = 0.78; p.sy = 1.25;
   FX.jumpDust(p.x, p.y, air);
@@ -156,7 +161,7 @@ function tryActions(p, ax) {
   const B = Input.buf;
   if (p.grounded && p.ground && p.ground.soft && B.down > 0) {
     Input.consume('down');
-    p.dropT = 14; p.grounded = false; p.coyote = 0; p.jumps = 1;
+    p.dropT = 14; p.grounded = false; p.coyote = 0; p.jumps = p.airJumps;
     return true;
   }
   if (B.smash > 0) { startMove(p, p.grounded ? 'smash' : 'dive', ax); return true; }
@@ -209,7 +214,8 @@ function runMove(p, ax) {
 
   if (f === m.startup) {
     if (m.lunge) p.vx = p.facing * m.lunge * (1 + 0.35 * c);
-    if (m.rise && p.grounded) { p.vy = m.rise; p.grounded = false; p.coyote = 0; p.jumps = 1; FX.jumpDust(p.x, p.y, false); }
+    if (m.rise && p.grounded) { p.vy = m.rise; p.grounded = false; p.coyote = 0; p.jumps = p.airJumps; FX.jumpDust(p.x, p.y, false); }
+    if (m.chargeable && c >= 1 && Tiles.on) Tower.stormShot(p);
     FX.swing(p, m, c);
     Sfx.swoosh(m.power);
   }
@@ -244,19 +250,27 @@ function updatePlayerHitstun(p) {
   }
   moveAndCollide(p);
   if (p.hitWall && p.tumble && Math.abs(p.vx) > 5) {
+    if (Tiles.on && Tower.impact(p, Math.abs(p.vx), p.x - p.hitWall * p.hw, p.y - 46, p.hitWall, 0)) return;
     FX.wallBounce(p.x - p.hitWall * p.hw, p.y - 46, p.hitWall, Math.abs(p.vx));
     Sfx.bounce(Math.abs(p.vx));
     p.vx = -p.vx * 0.6;
+  }
+  if (p.hitCeil && p.tumble) {
+    if (Tower.impact(p, p.hitCeil, p.x, p.y - p.h, 0, 1)) return;
+    FX.ceilBounce(p.x, p.y - p.h, p.hitCeil);
+    Sfx.bounce(p.hitCeil);
+    p.vy = p.hitCeil * 0.45;
   }
   if (p.justLanded) {
     FX.landDust(p.x, p.y, p.landSpeed);
     Sfx.land(p.landSpeed);
     if (p.tumble) {
+      if (p.landSpeed > 11 && Tiles.on && Tower.impact(p, p.landSpeed, p.x, p.y, 0, -1)) return;
       if (p.landSpeed > 11) { p.vy = -p.landSpeed * 0.45; p.vx *= 0.8; p.grounded = false; p.ground = null; p.y -= 0.5; p.rotV *= -0.6; }
       else { p.hitstun = 0; p.landLag = 8; p.vx *= 0.5; }
     }
   }
-  if (p.hitstun <= 0) { p.hitstun = 0; p.tumble = false; p.rot = 0; p.jumps = Math.max(p.jumps, 1); p.airDash = true; }
+  if (p.hitstun <= 0) { p.hitstun = 0; p.tumble = false; p.rot = 0; p.jumps = Math.max(p.jumps, p.airJumps); p.airDash = true; }
   p.lean = lerp(p.lean, p.tumble ? 0 : Math.sign(p.vx) * 0.3 * Math.min(1, Math.abs(p.vx) / 4), 0.35);
   p.sx = lerp(p.sx, 1, 0.25); p.sy = lerp(p.sy, 1, 0.25);
 }
@@ -275,9 +289,9 @@ function updatePlayer(p) {
   if (p.hitstun > 0) {
     updatePlayerHitstun(p);
   } else {
-    if (p.grounded) { p.coyote = 6; p.jumps = 2; p.airDash = true; }
+    if (p.grounded) { p.coyote = 6; p.jumps = p.airJumps + 1; p.airDash = true; }
     else if (p.coyote > 0) p.coyote--;
-    else if (p.jumps > 1) p.jumps = 1;
+    else if (p.jumps > p.airJumps) p.jumps = p.airJumps;
 
     let gravity = true;
     if (p.move) {
@@ -295,7 +309,7 @@ function updatePlayer(p) {
     } else {
       if (ax !== 0) {
         p.facing = ax;
-        const max = p.grounded ? PHYS.RUN_MAX : PHYS.AIR_MAX, acc = p.grounded ? PHYS.RUN_ACC : PHYS.AIR_ACC;
+        const max = (p.grounded ? PHYS.RUN_MAX : PHYS.AIR_MAX) * p.speedMul, acc = p.grounded ? PHYS.RUN_ACC : PHYS.AIR_ACC;
         const turning = p.vx * ax < 0;
         if (Math.abs(p.vx) <= max || turning) p.vx = approach(p.vx, ax * max, acc * (turning ? 1.9 : 1));
         else p.vx *= 0.94;
@@ -318,13 +332,16 @@ function updatePlayer(p) {
     if (p.grounded && p.vy > 0) p.vy = 0;
 
     moveAndCollide(p);
+    if (p.hitWall && Tiles.on) p.vx = 0;
+    if (p.hitCeil && p.vy < 0) p.vy = 0;
     if (p.justLanded) landPlayer(p);
 
     if (p.trailOn) FX.trailPoint(p.trail, p.x, p.y - 46, 26);
     posePlayer(p, ax);
   }
 
-  if (p.x < BLAST.left || p.x > BLAST.right || p.y > BLAST.bottom || p.y < BLAST.top - 200) Game.koPlayer();
+  if (Tiles.on) Tower.playerMoved(p);
+  else if (p.x < BLAST.left || p.x > BLAST.right || p.y > BLAST.bottom || p.y < BLAST.top - 200) Game.koPlayer();
 }
 
 function landPlayer(p) {

@@ -465,6 +465,82 @@ const FX = {
     for (let i = 0; i < 16; i++) this.ember(x + rand(-36, 36), y + rand(-10, 50), rand(-0.6, 0.6), -rand(1, 3.5), { col: pick(['green', 'white']), life: rand(26, 50), rise: 0.08 });
   },
 
+  // ---- tower ------------------------------------------------------------
+
+  // A launched body meets a wall, floor or ceiling. `ang` points away from the surface.
+  splat(x, y, ang, s, col = 'hot') {
+    const k = clamp(s / 11, 0.6, 1.5);
+    this.ring(x, y, 10, 110 * k, { rot: ang, sy: 0.3, w: 10, col, life: 13 });
+    this.ring(x, y, 6, 60 * k, { rot: ang, sy: 0.3, w: 5, col: 'white', life: 10 });
+    this.sparkBurst(x, y, ang, 1.25, Math.round(14 * k), 5, 17 * k, { cols: ['white', 'hot', 'orange', col] });
+    this.lineBurst(x, y, Math.round(5 * k), { ang, spread: 1.1, d0: 16, scale: 0.6 * k, cols: ['white', col] });
+    for (let i = 0; i < 5; i++) this.puff(x + rand(-14, 14), y + rand(-14, 14), Math.cos(ang) * rand(1, 4) + rand(-1, 1), Math.sin(ang) * rand(1, 4) + rand(-1, 1), rand(10, 20));
+    this.light(x, y, 190 * k, col === 'blue' ? 'blue' : 'orange', 11, 0.5);
+    this.shake(0.26 * k, ang + Math.PI);
+  },
+  ceilBounce(x, y, speed) {
+    const s = clamp(speed / 14, 0.5, 1.5);
+    this.ring(x, y, 12, 100 * s, { sy: 0.24, w: 8, col: 'hot', life: 12 });
+    this.sparkBurst(x, y, Math.PI / 2, 1.2, (9 * s) | 0, 4, 12 * s, { cols: ['hot', 'orange', 'white'] });
+    for (let i = 0; i < 5; i++) this.puff(x + rand(-30, 30), y + 6, rand(-2, 2), rand(0.5, 2.5), rand(8, 16));
+    this.shake(0.2 * s, -Math.PI / 2);
+  },
+  alert(e) {
+    const y = e.y - e.h - 26;
+    this.glint(e.x, y, 44, { rot: 0, col: 'white', life: 12 });
+    this.line(e.x, y - 34, Math.PI / 2, 0, 0, 22, { w: 5, col: e.T.glow || 'white', life: 16 });
+    this.light(e.x, y, 90, e.T.glow || 'white', 10, 0.4);
+  },
+  propBreak(x, y, kind) {
+    const cols = kind === 'candle' ? ['hot', 'yellow', 'orange', 'white'] : ['white', 'hot', 'blue'];
+    this.sparkBurst(x, y, -Math.PI / 2, 1.5, 10, 3, 11, { cols });
+    this.ring(x, y, 6, 46, { w: 5, col: 'hot', life: 9 });
+    for (let i = 0; i < 4; i++) this.puff(x + rand(-8, 8), y + rand(-6, 10), rand(-2, 2), rand(-2, 0), rand(8, 14));
+    if (kind === 'candle') this.emberBurst(x, y - 10, 6, 3, { life: 30 });
+    this.light(x, y, 110, 'orange', 8, 0.4);
+  },
+  lockBreak(x, y, col) {
+    this.sparkBurst(x, y, 0, Math.PI, 9, 4, 15, { cols: ['white', 'hot', col] });
+    for (let i = 0; i < 4; i++) this.puff(x + rand(-24, 24), y + rand(-24, 24), rand(-3, 3), rand(-3, 1), rand(14, 26), { a: 0.3 });
+    this.ring(x, y, 10, 70, { w: 6, col, life: 12 });
+    this.light(x, y, 150, col, 12, 0.5);
+  },
+  gateSlam(x, y) {
+    this.sparkBurst(x, y, 0, Math.PI, 5, 3, 10, { cols: ['red', 'crimson', 'white'] });
+    this.light(x, y, 130, 'red', 14, 0.5);
+  },
+  pickup(x, y, col, k = 1) {
+    this.ring(x, y, 12, 150 * k, { w: 9, col, life: 20 });
+    this.ring(x, y, 150 * k, 10, { w: 4, col: 'white', life: 16 });
+    this.glint(x, y, 150 * k, { col: 'white', life: 14 });
+    this.sparkBurst(x, y, -Math.PI / 2, Math.PI, Math.round(26 * k), 4, 16 * k, { cols: ['white', col], grav: 0.06, life: 30 });
+    for (let i = 0; i < 14 * k; i++) this.ember(x + rand(-40, 40), y + rand(-30, 40), rand(-1, 1), -rand(1, 3), { col: pick([col, 'white']), life: rand(30, 60), rise: 0.06 });
+    this.light(x, y, 320 * k, col, 26, 0.6);
+  },
+  bossSwing(e) {
+    const f = e.facing, cy = e.y - 76, A = a => (f > 0 ? a : Math.PI - a), col = e.T.glow;
+    this.arc(e.x + f * 30, cy, 190, A(-1.25), A(1.2), { w: 46, col, life: 13, follow: e, sy: 0.6 });
+    this.arc(e.x + f * 30, cy, 160, A(-1.05), A(1.0), { w: 20, col: 'white', life: 15, follow: e, sy: 0.6, core: 0 });
+    this.sparkBurst(e.x + f * 150, cy, A(0), 0.7, 12, 5, 16, { cols: ['white', col] });
+    this.light(e.x + f * 120, cy, 300, col, 12, 0.5);
+    this.shake(0.25);
+  },
+  dazed(e) {
+    const a = G.frame * 0.2 + e.id;
+    this.glint(e.x + Math.cos(a) * e.hw * 1.2, e.y - e.h - 18 + Math.sin(a * 2) * 6, 30, { col: 'yellow', life: 8 });
+  },
+  guardBreak(x, y) {
+    this.ring(x, y, 20, 260, { w: 16, col: 'white', life: 18 });
+    this.ring(x, y, 10, 170, { w: 8, col: 'yellow', life: 22 });
+    this.glint(x, y, 260, { col: 'white', life: 14 });
+    this.sparkBurst(x, y, 0, Math.PI, 40, 6, 26, { cols: ['white', 'yellow', 'hot'] });
+    this.lineBurst(x, y, 16, { d0: 40, scale: 1.4, cols: ['white', 'yellow'] });
+    this.boltBurst(x, y, 5, 60, 240, { col: 'yellow', w: 3, life: 9 });
+    this.light(x, y, 500, 'yellow', 20, 0.7);
+    this.flashScreen(0.3, 'white');
+    this.shake(0.8);
+  },
+
   // ---- update -----------------------------------------------------------
 
   update(dt) {

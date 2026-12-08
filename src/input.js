@@ -22,7 +22,7 @@ const Input = (() => {
   };
 
   let onSystem = () => {};
-  let usedTouch = false;
+  let usedTouch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
 
   function set(source, action, down) {
     const was = held[action];

@@ -2,8 +2,10 @@
 // Game state, hit resolution, waves and the main loop.
 
 const G = {
-  mode: 'waves',                       // 'waves' or 'training'
-  player: null, enemies: [],
+  mode: 'waves',                       // 'tower', 'waves' or 'training'
+  player: null, enemies: [], shots: [],
+  choice: null,                        // charm pick in progress: { opts, sel, t, key }
+  callout: { text: '', t: 0 },
   frame: 0, hitstop: 0, afterStop: [], holdFx: null,
   slowT: 0, slowMax: 1,
   cam: { x: CENTER_X, y: 330, zoom: 0.9, punch: 0, focus: null },
@@ -22,7 +24,7 @@ const Game = {
     G.player = makeFighter(CENTER_X, STAGE.y, { isPlayer: true, grounded: true, ground: STAGE, facing: 1, stocks: 3 });
     G.player.trail = FX.newTrail({ maxAge: 12, col: 'red', core: 'hot' });
     try { G.bestWave = parseInt(localStorage.getItem('hitlab.bestWave'), 10) || 0; } catch (e) { G.bestWave = 0; }
-    this.startRun(G.mode);
+    this.startRun('tower');
   },
 
   // ---- run / mode setup --------------------------------------------------
@@ -30,6 +32,7 @@ const Game = {
   startRun(mode) {
     G.mode = mode;
     const p = G.player;
+    if (mode !== 'tower') Tower.leave();
     if (p.move) endMove(p);
     for (const e of G.enemies) this.dropTrail(e);
     G.enemies = [];
@@ -43,12 +46,17 @@ const Game = {
     G.kos = 0; G.koT = 0; G.multi.n = 0; G.multi.t = 0; G.over = null;
     Object.assign(G.combo, { count: 0, dmg: 0, idle: 0, timer: 0, show: 0, pop: 0, best: 0, bestDmg: 0 });
     Object.assign(G.wave, { n: 0, queue: [], pending: [], spawnCd: 0, state: 'intro', t: 70, maxAlive: 3, tokens: 1, cdMul: 1 });
-    G.banner.t = 0;
+    G.banner.t = 0; G.callout.t = 0; G.choice = null; G.shots.length = 0;
     if (mode === 'training') {
       G.wave.state = 'training';
       this.addEnemy('dummy', CENTER_X + 110, STAGE.y, true);
+    } else if (mode === 'tower') {
+      Tower.start();
     }
   },
+
+  // Throws away the saved climb and starts the tower from the bottom.
+  newClimb() { Tower.wipe(); this.startRun('tower'); },
 
   addEnemy(type, x, y, grounded) {
     const e = makeEnemy(type, x, y);
@@ -69,7 +77,7 @@ const Game = {
     return n < G.wave.tokens;
   },
 
-  remaining() { return G.enemies.length + G.wave.pending.length + G.wave.queue.length; },
+  remaining() { return G.mode === 'tower' ? Tower.alive() : G.enemies.length + G.wave.pending.length + G.wave.queue.length; },
 
   // ---- waves -------------------------------------------------------------
 
@@ -115,14 +123,14 @@ const Game = {
     const w = G.wave, p = G.player;
     for (let i = w.pending.length - 1; i >= 0; i--) {
       const s = w.pending[i];
-      FX.spawnMark(s.x, STAGE.y, s.t, ENEMY[s.type].glow || 'blue');
+      FX.spawnMark(s.x, Tiles.on ? s.y : STAGE.y, s.t, ENEMY[s.type].glow || 'blue');
       if (--s.t <= 0) {
         w.pending.splice(i, 1);
-        this.addEnemy(s.type, s.x, STAGE.y - 300, false);
+        if (Tiles.on) Tower.dropIn(s); else this.addEnemy(s.type, s.x, STAGE.y - 300, false);
         Sfx.spawn();
       }
     }
-    if (w.state === 'training' || G.over) return;
+    if (w.state === 'training' || w.state === 'tower' || G.over) return;
     if (w.state === 'fight') {
       const alive = G.enemies.length + w.pending.length;
       if (w.queue.length && alive < w.maxAlive && --w.spawnCd <= 0) { this.queueSpawn(w.queue.shift()); w.spawnCd = 38; }
@@ -147,6 +155,7 @@ const Game = {
   tryHit(p, m) {
     const b = m.box, bx = p.x + b.cx * p.facing, by = p.y + b.cy;
     G.lastBox = { x: bx, y: by, hw: b.hw, hh: b.hh, t: 3 };
+    if (Tiles.on) Tower.playerSwing(p, m, bx, by, b);
     for (const e of G.enemies) {
       if (e.dead || e.invuln > 0 || p.hitIds.has(e.id)) continue;
       const ecy = e.y - e.h / 2;
@@ -191,25 +200,43 @@ const Game = {
   launch(e, vx, vy, kb, dir) {
     const tumble = kb >= LAUNCH.TUMBLE_KB;
     let spiked = false;
-    if (e.grounded && vy > 0) { vy = -vy * 0.82; spiked = true; }
+    e.launchV = kb; e.pendingSplat = 0;
+    if (e.grounded && vy > 0) {
+      if (Tiles.on) e.pendingSplat = vy * 0.75;        // driven into the floor: counts as an impact
+      vy = -vy * 0.82; spiked = true;
+    }
     if (e.grounded && !tumble && Math.abs(vy) < Math.abs(vx) * 0.6) vy = 0;       // light hits slide along the ground
     else { e.grounded = false; e.ground = null; e.y -= 0.5; }
     e.vx = vx; e.vy = vy;
-    e.hitstun = Math.floor(8 + kb * 2.6);
+    e.hitstun = Math.floor((8 + kb * 2.6) * (Charm.has('concussion') ? 1.3 : 1));
     e.tumble = tumble; e.state = 'hit'; e.flash = 9; e.idleT = 0;
     e.jumps = e.T.jumps; e.boost = e.T.boost;
     e.rotV = tumble ? dir * (0.1 + kb * 0.012) : 0;
     if (!tumble) e.rot = 0;
     e.facing = -dir;
-    e.ai = 'chase'; e.leaping = false; e.tele = 0; e.cd = Math.max(e.cd, rand(25, 60));
+    e.ai = 'chase'; e.leaping = false; e.tele = 0; e.stunned = false; e.bm = null; e.cd = Math.max(e.cd, rand(25, 60));
     return spiked;
   },
 
   applyHit(p, e, m, c, dir, hx, hy) {
-    const dmg = m.dmg * (1 + 0.5 * c);
+    const tower = G.mode === 'tower';
+    if (tower) alertEnemy(e, true);
+    // A shield stops light hits from the front until its owner is committed or reeling.
+    if (e.T.shield && m.power <= 1 && dir === -e.facing && e.hitstun <= 0 && e.state === 'idle' && !e.stunned && e.ai !== 'recover' && e.frozen <= 0) {
+      e.flash = 4;
+      FX.armorHit(hx, hy, dir);
+      Sfx.clank();
+      G.hitstop = Math.max(G.hitstop, 4);
+      if (p.grounded) p.vx = -dir * 5;
+      return;
+    }
+    // A boss with its guard up takes reduced damage; the real damage comes after a guard break.
+    const dmg = m.dmg * (1 + 0.5 * c) * Charm.damage(p, e, m) * (e.T.boss && e.broken <= 0 ? 0.6 : 1);
     e.damage += dmg;
     const count = this.bumpCombo(dmg);
     G.hud.dmgPop = 1;
+    if (tower) Charm.onHitEnemy(p, e);
+    if (e.T.boss) { this.hitBoss(p, e, m, c, dir, hx, hy, count); return; }
 
     // Armoured enemies shrug off light hits until they are worn down or already reeling.
     if (e.T.armor && e.damage < e.T.armor && m.power <= 1 && e.hitstun <= 0 && e.state === 'idle') {
@@ -225,7 +252,7 @@ const Game = {
     const spiked = this.launch(e, Math.cos(a) * kb * dir, -Math.sin(a) * kb, kb, dir);
     // Enemies launched by the same swing fly together; they should not hit each other.
     e.hitSet.clear();
-    for (const o of G.enemies) if (p.hitIds.has(o.id)) { e.hitSet.add(o.id); o.hitSet.add(e.id); }
+    for (const o of G.enemies) if (p.hitIds && p.hitIds.has(o.id)) { e.hitSet.add(o.id); o.hitSet.add(e.id); }
 
     const ang = Math.atan2(e.vy, e.vx);
     const koIn = predictKO(e);
@@ -234,20 +261,7 @@ const Game = {
 
     if (doomed && last) {
       // The final enemy of a wave gets the full treatment: freeze, impact frames, slow motion.
-      const freeze = 26, impactFrames = 8;
-      G.hitstop = freeze;
-      FX.killImpact(hx, hy, ang, impactFrames);
-      FX.shake(0.5, ang);
-      Sfx.killFreeze();
-      G.cam.focus = { x: hx, y: hy, zoom: 1.5, t: freeze + 4 };
-      G.holdFx = () => FX.killHold(hx, hy, ang);
-      G.afterStop.push(() => {
-        FX.killRelease(hx, hy, ang, 1);
-        Sfx.killBoom();
-        G.slowT = G.slowMax = 34;
-        G.cam.punch = 0.12;
-        G.holdFx = null;
-      });
+      this.killCinematic(hx, hy, ang);
     } else if (doomed) {
       // Mid-wave kills stay quick so the fight keeps moving.
       G.hitstop = Math.max(G.hitstop, 11);
@@ -270,9 +284,61 @@ const Game = {
     }
   },
 
+  killCinematic(hx, hy, ang) {
+    const freeze = 26, impactFrames = 8;
+    G.hitstop = freeze;
+    FX.killImpact(hx, hy, ang, impactFrames);
+    FX.shake(0.5, ang);
+    Sfx.killFreeze();
+    G.cam.focus = { x: hx, y: hy, zoom: 1.5, t: freeze + 4 };
+    G.holdFx = () => FX.killHold(hx, hy, ang);
+    G.afterStop.push(() => {
+      FX.killRelease(hx, hy, ang, 1);
+      Sfx.killBoom();
+      G.slowT = G.slowMax = 34;
+      G.cam.punch = 0.12;
+      G.holdFx = null;
+    });
+  },
+
+  // A boss does not flinch until its guard breaks; once its damage passes its limit, a heavy hit finishes it.
+  hitBoss(p, e, m, c, dir, hx, hy, count) {
+    const B = e.T, a = m.angle * Math.PI / 180;
+    if (e.damage >= B.limit && m.power >= 2 && !e.finish) {
+      e.finish = true; e.broken = 0;
+      this.launch(e, Math.cos(a) * 26 * dir, -Math.sin(a) * 26, 26, dir);
+      e.pendingSplat = 0;
+      this.killCinematic(hx, hy, Math.atan2(e.vy, e.vx));
+      return;
+    }
+    if (e.broken > 0) {
+      const kb = (m.bkb + m.kbg * e.damage) * (1 + 0.25 * c) * e.weight;
+      const spiked = this.launch(e, Math.cos(a) * kb * dir, -Math.sin(a) * kb, kb, dir);
+      G.hitstop = Math.max(G.hitstop, m.hitstop + (c * 6 | 0));
+      FX.hit(hx, hy, Math.atan2(e.vy, e.vx), m.power, m);
+      if (spiked) FX.groundBounce(e.x, e.y, Math.abs(e.vy));
+      if (m.power >= 3) { Sfx.heavy(); G.cam.punch = 0.06; G.slowT = G.slowMax = 10; }
+      Sfx.hit(m.power, count);
+      return;
+    }
+    e.poise += [6, 10, 17, 25][m.power] * (1 + 0.5 * c);
+    e.flash = 5;
+    G.hitstop = Math.max(G.hitstop, m.hitstop);
+    FX.hit(hx, hy, Math.atan2(-Math.sin(a), Math.cos(a) * dir), Math.min(m.power, 2), m);
+    Sfx.hit(m.power, count); Sfx.clank();
+    if (e.poise >= B.poise) {
+      e.broken = 170;
+      this.launch(e, dir * 6, -9, 9, dir);
+      G.hitstop = 16; G.slowT = G.slowMax = 18; G.cam.punch = 0.1;
+      G.callout.text = 'GUARD BREAK'; G.callout.t = 80;
+      FX.guardBreak(hx, hy);
+      Sfx.guardBreak();
+    }
+  },
+
   // Launched enemy `a` flew into enemy `b` at speed `sp`.
   chainHit(a, b, sp) {
-    const dmg = 3 + sp * 0.45;
+    const dmg = (3 + sp * 0.45) * (Charm.has('pinball') ? 2 : 1);
     b.damage += dmg;
     a.damage += 2 + sp * 0.15;
     const count = this.bumpCombo(dmg);
@@ -296,14 +362,17 @@ const Game = {
   hitPlayer(e, A, dir, hx, hy) {
     const p = G.player;
     if (p.dead || p.invuln > 0) return false;
-    if (p.dodge > 0) { FX.dodge(p); return false; }
-    p.damage += A.dmg;
+    if (p.dodge > 0) { FX.dodge(p); Charm.onDodge(); return false; }
+    if (Charm.block(p, e)) return false;
+    p.damage += A.dmg * Charm.taken();
+    e.hitMe = true;
     const kb = A.bkb + A.kbg * p.damage;
     const a = A.angle * Math.PI / 180;
     if (p.move) endMove(p);
     p.vx = Math.cos(a) * kb * dir; p.vy = -Math.sin(a) * kb;
     p.grounded = false; p.ground = null; p.y -= 0.5;
     p.hitstun = Math.floor(6 + kb * 2.2);
+    p.launchV = kb;
     p.tumble = kb >= LAUNCH.TUMBLE_KB;
     p.rotV = p.tumble ? dir * (0.1 + kb * 0.012) : 0;
     p.dashT = 0; p.landLag = 0; p.flash = 8; p.trailOn = false;
@@ -318,11 +387,13 @@ const Game = {
 
   // ---- knockouts -----------------------------------------------------------
 
-  koEnemy(e) {
+  // `at` is where and which way the blast goes; without it the enemy crossed a blast line.
+  koEnemy(e, at) {
     if (e.dead) return;
-    const last = G.mode === 'training' || this.remaining() === 1;
-    const x = clamp(e.x, BLAST.left, BLAST.right), y = clamp(e.y, BLAST.top, BLAST.bottom);
-    const ang = Math.atan2((STAGE.y - 120) - y, CENTER_X - x);
+    const last = G.mode === 'training' || this.remaining() === 1 || !!e.T.boss;
+    let x, y, ang;
+    if (at) ({ x, y, ang } = at);
+    else { x = clamp(e.x, BLAST.left, BLAST.right); y = clamp(e.y, BLAST.top, BLAST.bottom); ang = Math.atan2((STAGE.y - 120) - y, CENTER_X - x); }
     FX.koBlast(x, y, ang, last ? 1 : 0.6);
     Sfx.ko(last);
     e.dead = true;
@@ -331,16 +402,18 @@ const Game = {
     G.multi.t = 75;
     G.hitstop = Math.max(G.hitstop, last ? 5 : 3);
     if (G.mode === 'training') { G.combo.idle = 99; G.wave.pending.push({ type: 'dummy', x: CENTER_X, t: 70 }); }
+    if (G.mode === 'tower') Tower.onKill(e);
   },
 
-  koPlayer() {
+  koPlayer(at) {
     const p = G.player;
     if (p.dead) return;
-    const x = clamp(p.x, BLAST.left, BLAST.right), y = clamp(p.y, BLAST.top, BLAST.bottom);
-    FX.koBlast(x, y, Math.atan2((STAGE.y - 120) - y, CENTER_X - x), 1, true);
+    const x = at ? at.x : clamp(p.x, BLAST.left, BLAST.right), y = at ? at.y : clamp(p.y, BLAST.top, BLAST.bottom);
+    FX.koBlast(x, y, at ? at.ang : Math.atan2((STAGE.y - 120) - y, CENTER_X - x), 1, true);
     Sfx.ko(true);
     if (p.move) endMove(p);
-    p.dead = true; p.respawnT = 75; p.hitstun = 0; p.tumble = false; p.trailOn = false;
+    p.dead = true; p.respawnT = at ? 115 : 75; p.hitstun = 0; p.tumble = false; p.trailOn = false;
+    if (G.mode === 'tower') Tower.died();
     G.hitstop = Math.max(G.hitstop, 8);
     G.combo.timer = 0; G.combo.idle = 99;
     if (G.mode === 'waves') {
@@ -358,6 +431,7 @@ const Game = {
   respawnPlayer() {
     const p = G.player;
     if (G.over) { p.respawnT = 9999; return; }
+    if (G.mode === 'tower') { Tower.respawn(); return; }
     Object.assign(p, {
       x: CENTER_X, y: STAGE.y - 250, px: CENTER_X, py: STAGE.y - 250, vx: 0, vy: 0,
       grounded: false, ground: null, dashT: 0, landLag: 0, flash: 14, rot: 0, lean: 0, jumps: 1,
@@ -383,8 +457,22 @@ const Game = {
   // ---- simulation ----------------------------------------------------------
 
   // One fixed 60 Hz simulation step.
+  // Picking a charm: left and right move, jab or jump confirms. The fight is paused.
+  stepChoice() {
+    const c = G.choice, H = Input.held, B = Input.buf;
+    c.t++;
+    if (H.left && !c.lx) { c.sel = (c.sel + c.opts.length - 1) % c.opts.length; Sfx.jump(false); }
+    if (H.right && !c.rx) { c.sel = (c.sel + 1) % c.opts.length; Sfx.jump(false); }
+    c.lx = H.left; c.rx = H.right;
+    const go = B.atk > 0 || B.jump > 0;
+    Input.tickBuffers();
+    for (const k of ['atk', 'jump', 'launch', 'smash', 'dash', 'down']) Input.consume(k);
+    if (go && c.t > 24) Tower.takeCharm(c.opts[c.sel]);
+  },
+
   step() {
     const p = G.player;
+    if (G.choice) { this.stepChoice(); return; }
     if (G.hitstop > 0) {
       G.hitstop--;
       p.px = p.x; p.py = p.y;
@@ -397,7 +485,7 @@ const Game = {
     if (G.over) {
       G.over.t++;
       const B = Input.buf;
-      if (G.over.t > 50 && (B.atk > 0 || B.jump > 0 || B.smash > 0 || B.launch > 0)) { this.startRun('waves'); return; }
+      if (G.over.t > 50 && (B.atk > 0 || B.jump > 0 || B.smash > 0 || B.launch > 0)) { this.startRun(G.mode); return; }
     }
     Input.tickBuffers();
     updatePlayer(p);
@@ -412,6 +500,7 @@ const Game = {
       G.enemies = G.enemies.filter(e => !e.dead);
     }
     this.updateWave();
+    if (G.mode === 'tower') Tower.update();
 
     const cb = G.combo;
     let anyStunned = false;
@@ -422,6 +511,7 @@ const Game = {
     if (G.koT > 0) G.koT--;
     if (G.multi.t > 0) G.multi.t--;
     if (G.banner.t > 0) G.banner.t--;
+    if (G.callout.t > 0) G.callout.t--;
     if (G.lastBox && --G.lastBox.t <= 0) G.lastBox = null;
   },
 
@@ -439,6 +529,10 @@ const Game = {
     let ty = clamp((minY + maxY) / 2 - 30, -80, 430);
     let tz = clamp(Math.min(W / (maxX - minX + 640), H / (maxY - minY + 400)), waves ? 0.7 : 0.6, waves ? 0.98 : 1.06);
     let rate = 0.08;
+    if (Tiles.on) {                    // the tower follows the player and stays inside the room
+      const t = p.dead ? { x: cam.x, y: cam.y, zoom: 0.86 } : Tower.camTarget(p);
+      tx = t.x; ty = t.y; tz = t.zoom; rate = 0.16;
+    }
     if (cam.focus) {
       cam.focus.t -= dt;
       if (cam.focus.t <= 0) cam.focus = null;
@@ -465,6 +559,7 @@ const Game = {
     if (FX.impact) { FX.impact.t += dt; if (FX.impact.t >= FX.impact.max) { const big = FX.impact.max > 4; FX.impact = null; FX.flashScreen(big ? 0.5 : 0.3, 'white'); } }
     FX.update(dt * (G.hitstop > 0 ? 1 : scale));
     this.updateCamera(dt);
+    if (Tower.fade > 0) Tower.fade = Math.max(0, Tower.fade - dt * 0.09);
     G.combo.pop *= Math.pow(0.8, dt);
     G.hud.dmgPop *= Math.pow(0.84, dt);
     G.hud.pPop *= Math.pow(0.84, dt);
@@ -485,21 +580,26 @@ const Game = {
 
   system(code) {
     switch (code) {
-      case 'KeyR': if (G.mode === 'training') Game.resetDummy(0); else Game.startRun('waves'); break;
+      case 'KeyR':
+        if (G.mode === 'training') Game.resetDummy(0);
+        else if (G.mode === 'waves') Game.startRun('waves');
+        else if (G.paused && Input.usedTouch) { Game.newClimb(); G.paused = false; }
+        break;
       case 'Digit1': Game.resetDummy(0); break;
       case 'Digit2': Game.resetDummy(60); break;
       case 'Digit3': Game.resetDummy(120); break;
       case 'Digit4': Game.resetDummy(180); break;
-      case 'KeyT': Game.startRun(G.mode === 'training' ? 'waves' : 'training'); break;
+      case 'KeyT': Game.startRun(G.mode === 'tower' ? 'training' : G.mode === 'training' ? 'waves' : 'tower'); G.paused = false; break;
+      case 'KeyN': if (G.mode === 'tower' && G.paused) { Game.newClimb(); G.paused = false; } break;
       case 'KeyP': case 'Escape': if (G.started) G.paused = !G.paused; break;
       case 'KeyH': G.showBoxes = !G.showBoxes; break;
       case 'KeyM': Sfx.toggleMute(); break;
     }
   },
 
-  start(mode) {
+  start(mode, fresh) {
     Sfx.init();
-    if (mode && (mode !== G.mode || !G.started)) this.startRun(mode);
+    if (mode && (mode !== G.mode || !G.started || fresh)) this.startRun(mode);
     G.started = true; G.paused = false;
     document.getElementById('start').classList.add('hidden');
     G.last = performance.now();
@@ -507,14 +607,31 @@ const Game = {
 };
 
 window.addEventListener('DOMContentLoaded', () => {
-  Render.init(document.getElementById('cv'));
+  const cv = document.getElementById('cv');
+  Render.init(cv);
+  if (Tower.hasSave()) {
+    document.getElementById('climb').textContent = 'CONTINUE';
+    document.getElementById('newclimb').hidden = false;
+  }
   Game.init();
+  // A charm can be picked by clicking or tapping its card.
+  cv.addEventListener('pointerdown', e => {
+    const ch = G.choice;
+    if (!ch || ch.t <= 24) return;
+    const b = cv.getBoundingClientRect(), x = (e.clientX - b.left) / b.width * W, y = (e.clientY - b.top) / b.height * H;
+    const i = Render.choiceRects(ch.opts.length).findIndex(r => x > r.x && x < r.x + r.w && y > r.y - 12 && y < r.y + r.h);
+    if (i >= 0) Tower.takeCharm(ch.opts[i]);
+  });
   Input.setSystemHandler(Game.system);
   Input.bindTouch(document);
   document.querySelectorAll('[data-start]').forEach(el => {
-    el.addEventListener('click', e => { e.stopPropagation(); Game.start(el.dataset.start); el.blur(); });
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      if (el.dataset.start === 'new') { Tower.wipe(); Game.start('tower', true); } else Game.start(el.dataset.start);
+      el.blur();
+    });
   });
-  window.addEventListener('keydown', e => { if (!G.started && (e.code === 'Enter' || e.code === 'Space')) Game.start('waves'); });
+  window.addEventListener('keydown', e => { if (!G.started && (e.code === 'Enter' || e.code === 'Space')) Game.start('tower'); });
   document.querySelectorAll('[data-sys]').forEach(el => {
     el.addEventListener('click', e => { e.preventDefault(); Sfx.init(); Game.system(el.dataset.sys); el.blur(); });
   });
@@ -526,7 +643,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
 // Hooks for automated checks: step the game by hand and read its state.
 window.LAB = {
-  G, FX, Input, Game,
+  G, FX, Input, Game, Tower, Tiles,
   manual(mode = 'waves') { G.manual = true; Game.startRun(mode); G.started = true; document.getElementById('start').classList.add('hidden'); },
   run(frames) { for (let i = 0; i < frames; i++) Game.advance(1); Render.frame(1); },
   press(action, frames = 2) { Input.set('key', action, true); this.run(frames); Input.set('key', action, false); },

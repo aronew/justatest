@@ -11,7 +11,19 @@ const Render = (() => {
     grunt: { hi: '#93c3ff', mid: '#2e6fe2', lo: '#0f2760', rim: 'rgba(190,215,255,0.7)', eye: '#eaf4ff' },
     hopper: { hi: '#b8ffb0', mid: '#2fbf5a', lo: '#0c4a24', rim: 'rgba(200,255,205,0.7)', eye: '#f2fff0' },
     brute: { hi: '#d5b0ff', mid: '#7a3fd6', lo: '#2b1160', rim: 'rgba(225,200,255,0.7)', eye: '#ffe9a8' },
+    charger: { hi: '#ffc98f', mid: '#e0782a', lo: '#5e2408', rim: 'rgba(255,222,185,0.7)', eye: '#fff2dc' },
+    archer: { hi: '#fff0a8', mid: '#d9a520', lo: '#5a3c06', rim: 'rgba(255,244,190,0.7)', eye: '#fffbe6' },
+    swooper: { hi: '#ffb3d0', mid: '#e0457f', lo: '#5c0f30', rim: 'rgba(255,200,222,0.7)', eye: '#ffffff' },
+    warden: { hi: '#9a9cab', mid: '#3d3e4b', lo: '#101016', rim: 'rgba(255,96,84,0.85)', eye: '#ff4a3a' },
+    bellkeeper: { hi: '#a6fff0', mid: '#1f9c8a', lo: '#06302c', rim: 'rgba(170,255,240,0.85)', eye: '#eafffb' },
   };
+  // Tower looks, one per region.
+  const TINT = [
+    { bg0: '#34343f', bg1: '#17171d', wall: '#1c1d26', lit: 'rgba(214,218,240,0.55)', band: 'rgba(130,134,165,0.2)', dark: '#07070a', lamp: 'orange' },
+    { bg0: '#2a3d42', bg1: '#121b1e', wall: '#17242a', lit: 'rgba(190,240,235,0.55)', band: 'rgba(110,165,170,0.2)', dark: '#05090a', lamp: 'teal' },
+  ];
+  const MAP = { x: 30, y: 92, cw: 10, ch: 6 };
+  let edges = { sides: [], unders: [] };
   const PILLARS = [];
   let shakeX = 0, shakeY = 0;
 
@@ -42,6 +54,24 @@ const Render = (() => {
     for (let i = 0; i < 14; i++) {
       PILLARS.push({ x: -900 + i * 230 + rand(-60, 60), w: rand(40, 120), h: rand(260, 900), shade: rand(0.5, 1) });
     }
+
+    for (const t of TINT) {
+      t.bg = make(W, H);
+      const tb = t.bg.getContext('2d');
+      tb.fillStyle = '#08080b'; tb.fillRect(0, 0, W, H);
+      const tg = tb.createRadialGradient(W / 2, H * 0.5, 40, W / 2, H * 0.5, 820);
+      tg.addColorStop(0, t.bg0); tg.addColorStop(0.5, t.bg1); tg.addColorStop(1, 'rgba(8,8,11,0)');
+      tb.fillStyle = tg; tb.fillRect(0, 0, W, H);
+      // masonry: two courses of blocks, staggered
+      const m = make(128, 64), mc = m.getContext('2d');
+      mc.fillStyle = t.wall; mc.fillRect(0, 0, 128, 64);
+      mc.fillStyle = 'rgba(255,255,255,0.025)';
+      mc.fillRect(2, 2, 62, 30); mc.fillRect(98, 34, 30, 30); mc.fillRect(0, 34, 30, 30);
+      mc.fillStyle = 'rgba(0,0,0,0.34)';
+      mc.fillRect(0, 0, 128, 2); mc.fillRect(0, 32, 128, 2);
+      mc.fillRect(0, 0, 2, 32); mc.fillRect(64, 0, 2, 32); mc.fillRect(32, 32, 2, 32); mc.fillRect(96, 32, 2, 32);
+      t.pat = c.createPattern(m, 'repeat');
+    }
   }
 
   function world(ctx, parallax = 1) {
@@ -60,6 +90,15 @@ const Render = (() => {
 
   function drawBackdrop() {
     c.setTransform(1, 0, 0, 1, 0, 0);
+    if (Tiles.on) {
+      // far columns and beams, kept faint so they never read as walls
+      c.drawImage(TINT[Tower.room.region].bg, 0, 0);
+      world(c, 0.3);
+      c.fillStyle = 'rgba(8,8,12,0.42)';
+      for (const p of PILLARS) c.fillRect(p.x, -900, p.w * 0.8, 3600);
+      for (let y = -600; y < 2000; y += 420) c.fillRect(-1200, y, 4800, 26);
+      return;
+    }
     c.drawImage(bgCv, 0, 0);
     world(c, 0.3);
     for (const p of PILLARS) {
@@ -68,7 +107,284 @@ const Render = (() => {
     }
   }
 
+  // ---- tower rooms ------------------------------------------------------
+
+  const hash = (x, y, k) => { const n = Math.sin(x * 127.1 + y * 311.7 + k * 74.7) * 43758.5453; return n - Math.floor(n); };
+  function viewTiles() {
+    const z = G.cam.zoom + G.cam.punch, hw = W / 2 / z + 70, hh = H / 2 / z + 70;
+    return [Math.floor((G.cam.x - hw) / TILE), Math.floor((G.cam.x + hw) / TILE), Math.floor((G.cam.y - hh) / TILE), Math.floor((G.cam.y + hh) / TILE)];
+  }
+  function doorMid(d) {
+    if (d.side === 'L') return [0, (d.ty + 2) * TILE];
+    if (d.side === 'R') return [Tiles.pw, (d.ty + 2) * TILE];
+    return [(d.tx + 2) * TILE, d.side === 'U' ? 0 : Tiles.ph];
+  }
+  // Everything beyond the room is rock, apart from the passages behind its doors.
+  function drawOutside(fill, dark) {
+    const M = 1400, pw = Tiles.pw, ph = Tiles.ph;
+    c.fillStyle = fill;
+    c.fillRect(-M, -M, M, ph + 2 * M); c.fillRect(pw, -M, M, ph + 2 * M);
+    c.fillRect(0, -M, pw, M); c.fillRect(0, ph, pw, M);
+    c.fillStyle = dark;
+    for (const d of Tower.room.doors) {
+      if (d.side === 'L') c.fillRect(-M, d.ty * TILE, M, 4 * TILE);
+      else if (d.side === 'R') c.fillRect(pw, d.ty * TILE, M, 4 * TILE);
+      else if (d.side === 'U') c.fillRect(d.tx * TILE, -M, 4 * TILE, M);
+      else c.fillRect(d.tx * TILE, ph, 4 * TILE, M);
+    }
+  }
+  function buildEdges() {
+    Tiles.build();
+    const sides = [], unders = [], w = Tiles.w, h = Tiles.h;
+    const wall = (x, y) => { const t = Tiles.g[y * w + x]; return t === T.SOLID || t === T.SECRET; };
+    const open = (x, y) => x >= 0 && y >= 0 && x < w && y < h && Tiles.top(x, y) === null;
+    for (let x = 0; x < w; x++) for (const d of [-1, 1]) {
+      for (let y = 0; y < h; y++) {
+        if (!(wall(x, y) && open(x + d, y))) continue;
+        let y1 = y;
+        while (y1 + 1 < h && wall(x, y1 + 1) && open(x + d, y1 + 1)) y1++;
+        sides.push({ x, d, y0: y, y1 });
+        y = y1;
+      }
+    }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (!(wall(x, y) && open(x, y + 1))) continue;
+      let x1 = x;
+      while (x1 + 1 < w && wall(x1 + 1, y) && open(x1 + 1, y + 1)) x1++;
+      unders.push({ y, x0: x, x1 });
+      x = x1;
+    }
+    edges = { sides, unders };
+  }
+
+  function drawRoom(flat) {
+    if (Tiles.dirty) buildEdges();
+    const tint = TINT[Tower.room.region], [c0, c1, r0, r1] = viewTiles();
+    if (flat) {
+      drawOutside(flat, flat);
+      c.fillStyle = flat;
+      for (const r of Tiles.runs) {
+        if (r.y < r0 || r.y > r1 || r.x1 < c0 || r.x0 > c1) continue;
+        const x = r.x0 * TILE, y = r.y * TILE, w = (r.x1 - r.x0 + 1) * TILE;
+        if (r.t === T.ONEWAY) c.fillRect(x, y, w, 6);
+        else if (r.t === T.HALF) c.fillRect(x, y + 32, w, 32);
+        else if (r.t === T.SPIKE) c.fillRect(x, y + 44, w, 20);
+        else c.fillRect(x, y, w, TILE);
+      }
+      return;
+    }
+    drawOutside(tint.pat, tint.dark);
+    for (const r of Tiles.runs) {
+      if (r.y < r0 || r.y > r1 || r.x1 < c0 || r.x0 > c1) continue;
+      const x = r.x0 * TILE, y = r.y * TILE, w = (r.x1 - r.x0 + 1) * TILE;
+      switch (r.t) {
+        case T.ONEWAY: {
+          c.fillStyle = '#3d3e4b'; c.fillRect(x, y, w, 12);
+          c.fillStyle = '#23242c'; c.fillRect(x, y + 8, w, 4);
+          c.fillStyle = tint.lit; c.fillRect(x, y, w, 2);
+          c.fillStyle = 'rgba(0,0,0,0.3)';
+          for (let px = x + TILE; px < x + w; px += TILE) c.fillRect(px - 1, y + 2, 2, 10);
+          break;
+        }
+        case T.HALF:
+          c.fillStyle = tint.pat; c.fillRect(x, y + 32, w, 32);
+          c.fillStyle = tint.lit; c.fillRect(x, y + 32, w, 2);
+          c.fillStyle = tint.band; c.fillRect(x, y + 34, w, 6);
+          break;
+        case T.SPIKE: {
+          c.fillStyle = tint.pat; c.fillRect(x, y + 46, w, 18);
+          for (let px = x; px < x + w; px += 16) {
+            c.fillStyle = '#9a9eb0';
+            c.beginPath(); c.moveTo(px, y + 48); c.lineTo(px + 8, y + 12); c.lineTo(px + 16, y + 48); c.closePath(); c.fill();
+            c.fillStyle = '#4b4e5d';
+            c.beginPath(); c.moveTo(px + 8, y + 12); c.lineTo(px + 16, y + 48); c.lineTo(px + 8, y + 48); c.closePath(); c.fill();
+            c.fillStyle = '#ff5a4a'; c.fillRect(px + 7, y + 12, 2, 6);
+          }
+          break;
+        }
+        case T.GATE: {
+          c.fillStyle = '#0c0508'; c.fillRect(x, y, w, TILE);
+          for (let px = x + 8; px < x + w; px += 21) {
+            c.fillStyle = '#7d0f1c'; c.fillRect(px, y, 8, TILE);
+            c.fillStyle = '#ff5a4a'; c.fillRect(px + 2, y, 2, TILE);
+          }
+          break;
+        }
+        default: {
+          c.fillStyle = tint.pat; c.fillRect(x, y, w, TILE);
+          for (let tx = r.x0; tx <= r.x1 && r.t !== T.SOLID; tx++) drawLockTile(r.t, tx, r.y);
+        }
+      }
+    }
+    c.fillStyle = 'rgba(0,0,0,0.36)';
+    for (const u of edges.unders) if (u.y >= r0 && u.y <= r1) c.fillRect(u.x0 * TILE, (u.y + 1) * TILE - 8, (u.x1 - u.x0 + 1) * TILE, 8);
+    c.fillStyle = 'rgba(160,166,200,0.15)';
+    for (const sd of edges.sides) if (sd.x >= c0 && sd.x <= c1) c.fillRect(sd.x * TILE + (sd.d < 0 ? 0 : TILE - 3), sd.y0 * TILE, 3, (sd.y1 - sd.y0 + 1) * TILE);
+    for (const t of Tiles.tops) {
+      if (t.y < r0 || t.y > r1) continue;
+      const x = t.x0 * TILE, w = (t.x1 - t.x0 + 1) * TILE;
+      c.fillStyle = tint.band; c.fillRect(x, t.y * TILE + 2, w, 7);
+      c.fillStyle = tint.lit; c.fillRect(x, t.y * TILE, w, 2);
+    }
+  }
+  // Cracked walls, hidden walls and relic seals, drawn over the masonry.
+  function drawLockTile(t, tx, ty) {
+    const x = tx * TILE, y = ty * TILE;
+    if (t === T.SEAL) {
+      const col = Tower.sealCol(tx, ty);
+      c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(x, y, TILE, TILE);
+      c.strokeStyle = rgba(col, 0.9); c.lineWidth = 3;
+      c.strokeRect(x + 5, y + 5, TILE - 10, TILE - 10);
+      c.beginPath(); c.moveTo(x + 32, y + 14); c.lineTo(x + 48, y + 32); c.lineTo(x + 32, y + 50); c.lineTo(x + 16, y + 32); c.closePath(); c.stroke();
+      return;
+    }
+    const secret = t === T.SECRET;
+    c.strokeStyle = secret ? 'rgba(0,0,0,0.5)' : 'rgba(255,214,150,0.9)';
+    c.lineWidth = secret ? 1.5 : 2.5; c.lineJoin = 'round';
+    for (let k = 0; k < (secret ? 1 : 2); k++) {
+      c.beginPath();
+      c.moveTo(x + 8 + hash(tx, ty, k) * 48, y + 2);
+      c.lineTo(x + 12 + hash(tx, ty, k + 3) * 40, y + 22);
+      c.lineTo(x + 8 + hash(tx, ty, k + 5) * 48, y + 40);
+      c.lineTo(x + 14 + hash(tx, ty, k + 7) * 36, y + 62);
+      c.stroke();
+    }
+  }
+
+  function drawPedestal(x, y, w, h) {
+    c.fillStyle = '#2b2c37'; c.fillRect(x - w / 2, y - h, w, h);
+    c.fillStyle = '#3c3d4a'; c.fillRect(x - w / 2 - 5, y - h, w + 10, 6); c.fillRect(x - w / 2 - 5, y - 6, w + 10, 6);
+    c.fillStyle = 'rgba(214,218,240,0.5)'; c.fillRect(x - w / 2 - 5, y - h, w + 10, 2);
+  }
+  function gem(x, y, r, col, rot = 0) {
+    c.save(); c.translate(x, y); c.rotate(rot);
+    c.fillStyle = `rgb(${COL[col]})`;
+    c.beginPath(); c.moveTo(0, -r * 1.3); c.lineTo(r * 0.8, 0); c.lineTo(0, r * 1.3); c.lineTo(-r * 0.8, 0); c.closePath(); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.75)';
+    c.beginPath(); c.moveTo(0, -r * 1.3); c.lineTo(r * 0.8, 0); c.lineTo(0, -r * 0.1); c.closePath(); c.fill();
+    c.restore();
+  }
+  const altarCol = a => (a.kind === 'relic' ? RELICS[Tower.room.grants].col : 'yellow');
+
+  // Things that stand in the room: lamps, candles, urns, the shrine, waystone and altar, bolts.
+  function drawRoomProps() {
+    const rt = Tower.rt, room = Tower.room, f = G.frame;
+    for (const l of rt.lamps) {
+      const sway = Math.sin(f * 0.02 + l.seed) * 5;
+      c.strokeStyle = 'rgba(0,0,0,0.6)'; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(l.x, l.top); c.lineTo(l.x + sway, l.y - 14); c.stroke();
+      c.fillStyle = '#2b2c37'; c.fillRect(l.x + sway - 9, l.y - 16, 18, 5); c.fillRect(l.x + sway - 7, l.y + 10, 14, 4);
+      c.fillStyle = `rgb(${COL.hot})`; c.fillRect(l.x + sway - 5, l.y - 11, 10, 21);
+    }
+    for (const pr of rt.props) {
+      if (!pr.alive) continue;
+      if (pr.kind === 'candle') {
+        c.fillStyle = '#2b2c37'; c.fillRect(pr.x - 7, pr.y - 5, 14, 5); c.fillRect(pr.x - 2, pr.y - 30, 4, 26);
+        c.fillStyle = '#d9d2c0'; c.fillRect(pr.x - 3, pr.y - 42, 6, 13);
+        c.fillStyle = `rgb(${COL.hot})`;
+        c.beginPath(); c.ellipse(pr.x, pr.y - 48 + Math.sin(f * 0.3 + pr.seed), 3, 6, 0, 0, TAU); c.fill();
+      } else {
+        c.fillStyle = '#343644';
+        c.beginPath(); c.ellipse(pr.x, pr.y - 17, 15, 17, 0, 0, TAU); c.fill();
+        c.fillRect(pr.x - 8, pr.y - 40, 16, 8);
+        c.fillStyle = '#4a4d5e'; c.fillRect(pr.x - 11, pr.y - 43, 22, 5);
+        c.fillStyle = 'rgba(214,218,240,0.35)';
+        c.beginPath(); c.ellipse(pr.x - 6, pr.y - 20, 3, 9, 0.2, 0, TAU); c.fill();
+      }
+    }
+    if (room.shrine) {
+      const x = (room.shrine[0] + 0.5) * TILE, y = room.shrine[1] * TILE;
+      drawPedestal(x, y, 46, 30);
+      gem(x, y - 78 + Math.sin(f * 0.05) * 6, 16, 'green');
+    }
+    if (room.waystone) {
+      const x = (room.waystone[0] + 0.5) * TILE, y = room.waystone[1] * TILE, lit = !!Tower.s.ways[room.id];
+      c.fillStyle = '#2b2c37';
+      c.beginPath(); c.moveTo(x - 20, y); c.lineTo(x - 13, y - 104); c.lineTo(x, y - 124); c.lineTo(x + 13, y - 104); c.lineTo(x + 20, y); c.closePath(); c.fill();
+      c.strokeStyle = lit ? `rgb(${COL.cyan})` : 'rgba(255,255,255,0.25)'; c.lineWidth = 3;
+      c.beginPath(); c.arc(x, y - 70, 9, 0, TAU); c.moveTo(x, y - 54); c.lineTo(x, y - 22); c.stroke();
+    }
+    if (rt.altar) {
+      const a = rt.altar, col = altarCol(a), k = Math.min(1, a.t / 30);
+      drawPedestal(a.x, a.y, 40, 24);
+      gem(a.x, a.y - 30 - 34 * k + Math.sin(f * 0.06) * 5, a.kind === 'relic' ? 17 : 12, col, a.kind === 'relic' ? 0 : Math.sin(f * 0.03) * 0.3);
+    }
+    for (const s of G.shots) {
+      c.fillStyle = '#fff';
+      if (s.wave) {
+        const d = Math.sign(s.vx);
+        c.beginPath(); c.moveTo(s.x - d * 26, s.y); c.lineTo(s.x + d * 4, s.y - 58); c.lineTo(s.x + d * 16, s.y); c.closePath(); c.fill();
+      } else if (s.storm) {
+        const d = Math.sign(s.vx);
+        c.beginPath(); c.ellipse(s.x, s.y, 12, 44, 0, 0, TAU); c.fill();
+        c.fillStyle = `rgb(${COL.cyan})`;
+        c.beginPath(); c.ellipse(s.x - d * 12, s.y, 8, 34, 0, 0, TAU); c.fill();
+      } else {
+        c.save(); c.translate(s.x, s.y); c.rotate(Math.atan2(s.vy, s.vx));
+        c.beginPath(); c.ellipse(0, 0, 13, 4.5, 0, 0, TAU); c.fill();
+        c.restore();
+      }
+    }
+    for (const k of rt.pickups) { c.fillStyle = '#eaffee'; c.beginPath(); c.arc(k.x, k.y, 5, 0, TAU); c.fill(); }
+  }
+
+  // The same things again on the glow layer.
+  function drawRoomGlow() {
+    const rt = Tower.rt, room = Tower.room, f = G.frame, tint = TINT[room.region];
+    const blob = (x, y, r, col, a) => { g.globalAlpha = a; g.drawImage(SPR[col], x - r, y - r, r * 2, r * 2); };
+    const [c0, c1, r0, r1] = viewTiles();
+    if (!rt.gateOn) for (const d of room.doors) {
+      if (d.locked) continue;
+      const fresh = !Tower.s.visited[d.to], [x, y] = doorMid(d);
+      blob(x, y, 210, fresh ? 'hot' : 'white', fresh ? 0.2 + 0.07 * Math.sin(f * 0.07) : 0.06);
+    }
+    for (const r of Tiles.runs) {
+      if (r.t < T.SPIKE || r.t === T.SECRET || r.y < r0 || r.y > r1 || r.x1 < c0 || r.x0 > c1) continue;
+      for (let tx = r.x0; tx <= r.x1; tx++) {
+        const x = (tx + 0.5) * TILE, y = (r.y + 0.5) * TILE;
+        if (r.t === T.SPIKE) blob(x, y - 14, 46, 'red', 0.2);
+        else if (r.t === T.CRACK) blob(x, y, 60, 'orange', 0.2 + 0.08 * Math.sin(f * 0.09 + tx + r.y));
+        else if (r.t === T.GATE) blob(x, y, 62, 'red', 0.42 + 0.1 * Math.sin(f * 0.2 + r.y));
+        else if (r.t === T.SEAL) blob(x, y, 66, Tower.sealCol(tx, r.y), 0.36 + 0.12 * Math.sin(f * 0.06 + tx + r.y));
+      }
+    }
+    for (const l of rt.lamps) {
+      const sway = Math.sin(f * 0.02 + l.seed) * 5, fl = 0.85 + 0.15 * Math.sin(f * 0.21 + l.seed * 7);
+      blob(l.x + sway, l.y, 230, tint.lamp, 0.3 * fl); blob(l.x + sway, l.y, 34, 'hot', 0.9);
+    }
+    for (const pr of rt.props) {
+      if (!pr.alive || pr.kind !== 'candle') continue;
+      const fl = 0.8 + 0.2 * Math.sin(f * 0.3 + pr.seed * 5);
+      blob(pr.x, pr.y - 48, 90, 'orange', 0.3 * fl); blob(pr.x, pr.y - 48, 16, 'hot', 0.9);
+    }
+    if (room.shrine) {
+      const x = (room.shrine[0] + 0.5) * TILE, y = room.shrine[1] * TILE - 78 + Math.sin(f * 0.05) * 6;
+      blob(x, y, 210, 'green', rt.rested ? 0.32 : 0.5 + 0.12 * Math.sin(f * 0.08)); blob(x, y, 40, 'white', 0.8);
+    }
+    if (room.waystone) {
+      const x = (room.waystone[0] + 0.5) * TILE, y = room.waystone[1] * TILE - 70;
+      if (Tower.s.ways[room.id]) { blob(x, y, 180, 'cyan', 0.4 + 0.1 * Math.sin(f * 0.07)); blob(x, y, 30, 'white', 0.7); }
+    }
+    if (rt.altar) {
+      const a = rt.altar, col = altarCol(a), y = a.y - 30 - 34 * Math.min(1, a.t / 30) + Math.sin(f * 0.06) * 5;
+      blob(a.x, y, a.kind === 'relic' ? 260 : 190, col, 0.5 + 0.14 * Math.sin(f * 0.09)); blob(a.x, y, 44, 'white', 0.85);
+    }
+    for (const s of G.shots) {
+      if (s.wave) { blob(s.x, s.y - 26, 90, s.col, 0.8); blob(s.x, s.y - 30, 40, 'white', 0.8); }
+      else if (s.storm) { blob(s.x, s.y, 130, 'cyan', 0.9); blob(s.x, s.y, 60, 'white', 0.9); }
+      else { blob(s.x, s.y, 54, s.col, 0.95); blob(s.x, s.y, 20, 'white', 1); }
+    }
+    for (const k of rt.pickups) { blob(k.x, k.y, 46, 'green', 0.9); blob(k.x, k.y, 14, 'white', 1); }
+    for (const e of G.enemies) {
+      if (!e.T.boss) continue;
+      const hot = e.damage >= e.T.limit;
+      blob(e.x, e.y - e.h * 0.55, hot ? 190 : 120, hot ? 'hot' : e.T.glow, e.broken > 0 ? 0.2 : hot ? 0.55 + 0.3 * Math.sin(f * 0.3) : 0.45);
+    }
+    g.globalAlpha = 1;
+  }
+
   function drawStage(flat) {
+    if (Tiles.on) { drawRoom(flat); return; }
     const { x0, x1, y } = STAGE;
     if (flat) {
       c.fillStyle = flat;
@@ -106,6 +422,7 @@ const Render = (() => {
   }
 
   function groundBelow(x, y) {
+    if (Tiles.on) return Tiles.groundBelow(x, y, 420);
     let best = null;
     for (const pl of PLATFORMS) if (x > pl.x0 && x < pl.x1 && pl.y >= y - 1 && (best === null || pl.y < best)) best = pl.y;
     if (best === null && x > STAGE.x0 - 10 && x < STAGE.x1 + 10 && STAGE.y >= y - 1) best = STAGE.y;
@@ -139,6 +456,8 @@ const Render = (() => {
     c.beginPath(); c.ellipse(f.facing * 7 * s, -f.h * 0.74, 15 * s, 7 * s, 0, 0, TAU); c.fill();
     c.fillStyle = skin.eye;
     c.beginPath(); c.ellipse(f.facing * 10 * s, -f.h * 0.74, 9 * s, 3.2 * s, 0, 0, TAU); c.fill();
+    if (f.type) drawExtras(f, skin);
+    if (f.frozen > 0) { c.fillStyle = 'rgba(185,110,255,0.5)'; capsulePath(c, f.hw, f.h); c.fill(); }
     // An enemy winding up an attack pulses white, faster as the hit gets closer.
     let white = f.flash > 0 ? Math.min(1, f.flash / 6) : 0;
     if (f.tele > 0) white = Math.max(white, (0.25 + 0.55 * f.tele) * (0.5 + 0.5 * Math.sin(G.frame * (0.5 + f.tele * 0.9))));
@@ -149,6 +468,65 @@ const Render = (() => {
       c.globalAlpha = 1;
     }
     c.restore();
+  }
+
+  // What sets the tower's enemies apart: a shield, a bow, wings, a boss's crown.
+  function drawExtras(e, skin) {
+    const fc = e.facing, h = e.h, hw = e.hw;
+    switch (e.type) {
+      case 'charger': {
+        const up = e.hitstun <= 0 && e.state === 'idle' && !e.stunned && e.ai !== 'recover' && e.frozen <= 0;
+        c.globalAlpha = up ? 1 : 0.4;
+        c.fillStyle = '#ffe2b8'; c.strokeStyle = '#7a3a10'; c.lineWidth = 2;
+        const x = fc * (hw + (up ? 6 : 0)), y0 = up ? -h * 0.86 : -h * 0.5;
+        c.beginPath();
+        c.moveTo(x - fc * 5, y0); c.lineTo(x + fc * 7, y0 + 8); c.lineTo(x + fc * 7, y0 + h * 0.52); c.lineTo(x - fc * 5, y0 + h * 0.64);
+        c.closePath(); c.fill(); c.stroke();
+        c.globalAlpha = 1;
+        break;
+      }
+      case 'archer': {
+        const x = fc * (hw + 6), y = -h * 0.52, pull = (e.tele || 0) * 12;
+        c.strokeStyle = '#fff0a8'; c.lineWidth = 3;
+        c.beginPath(); c.arc(x, y, 27, fc > 0 ? -1.15 : Math.PI - 1.15, fc > 0 ? 1.15 : Math.PI + 1.15); c.stroke();
+        c.strokeStyle = 'rgba(255,255,255,0.7)'; c.lineWidth = 1.2;
+        const sx = x + fc * 11, sy = 24.6;
+        c.beginPath(); c.moveTo(sx, y - sy); c.lineTo(sx - fc * pull, y); c.lineTo(sx, y + sy); c.stroke();
+        break;
+      }
+      case 'swooper': {
+        const flap = e.asleep ? -1.2 : Math.sin(G.frame * 0.5 + e.id);
+        c.fillStyle = skin.mid; c.strokeStyle = skin.rim; c.lineWidth = 1.5;
+        for (const d of [-1, 1]) {
+          c.beginPath();
+          c.moveTo(d * hw * 0.7, -h * 0.7);
+          if (e.asleep) { c.lineTo(d * (hw + 7), -h * 0.5); c.lineTo(d * (hw + 2), h * 0.1); }
+          else { c.lineTo(d * (hw + 38), -h * 0.6 - 20 * flap); c.lineTo(d * (hw + 22), -h * 0.3 - 6 * flap); c.lineTo(d * (hw + 12), -h * 0.15); }
+          c.lineTo(d * hw * 0.7, -h * 0.25);
+          c.closePath(); c.fill(); c.stroke();
+        }
+        break;
+      }
+      case 'warden': {
+        c.fillStyle = '#17171d'; c.strokeStyle = skin.rim; c.lineWidth = 2;
+        for (const d of [-1, 1]) {
+          c.beginPath(); c.moveTo(d * 14, -h + 6); c.lineTo(d * 44, -h - 34); c.lineTo(d * 34, -h + 20); c.closePath(); c.fill(); c.stroke();
+        }
+        c.fillStyle = '#17171d'; c.fillRect(-hw, -h * 0.34, hw * 2, 12);
+        c.fillStyle = e.broken > 0 ? '#5a2320' : skin.eye;
+        c.beginPath(); c.arc(0, -h * 0.48, 9 + (e.broken > 0 ? 0 : Math.sin(G.frame * 0.12) * 2), 0, TAU); c.fill();
+        break;
+      }
+      case 'bellkeeper': {
+        c.fillStyle = '#0b3a34'; c.strokeStyle = skin.rim; c.lineWidth = 2;
+        c.beginPath(); c.moveTo(-hw - 16, -h + 16); c.lineTo(-hw * 0.5, -h - 22); c.lineTo(hw * 0.5, -h - 22); c.lineTo(hw + 16, -h + 16); c.closePath(); c.fill(); c.stroke();
+        c.fillStyle = e.broken > 0 ? '#1d4a44' : skin.eye;
+        c.beginPath(); c.arc(fc * (hw + 12), -h * 0.42 + Math.sin(G.frame * 0.1) * 3, 8, 0, TAU); c.fill();
+        c.strokeStyle = skin.rim; c.lineWidth = 1.5;
+        c.beginPath(); c.moveTo(fc * hw * 0.8, -h * 0.6); c.lineTo(fc * (hw + 12), -h * 0.42); c.stroke();
+        break;
+      }
+    }
   }
 
   function fighterPos(f, alpha) {
@@ -175,7 +553,7 @@ const Render = (() => {
       gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.22)');
       c.fillStyle = gr; c.fillRect(im.x - 1500, im.y - 1500, 3000, 3000);
     }
-    drawStage(inv ? '#2a2a2a' : '#cfcec8');
+    drawStage(inv ? '#2a2a2a' : Tiles.on ? '#bdbcb5' : '#cfcec8');
 
     const shape = im.shapes[Math.floor(im.t / 3) % im.shapes.length];
     const s = (0.7 + 0.45 * easeOut(Math.min(1, t * 1.6))) * (im.max > 4 ? 1 : 0.7);
@@ -209,7 +587,7 @@ const Render = (() => {
     // Whoever was just struck shows in the background colour inside the burst.
     for (const e of G.enemies) {
       const [ex, ey] = fighterPos(e, alpha);
-      const struck = e.state === 'hit' && e.flash > 0;
+      const struck = (e.state === 'hit' || e.T.boss) && e.flash > 0;
       drawFighter(e, ex, ey, null, struck ? bg : fg);
       if (struck && inv) { c.lineWidth = 3; c.strokeStyle = '#ff2a2a'; c.save(); c.translate(ex, ey); capsulePath(c, e.hw, e.h); c.stroke(); c.restore(); }
     }
@@ -271,7 +649,7 @@ const Render = (() => {
   // Small damage numbers that float above each enemy, in world space.
   function drawEnemyTags(alpha) {
     for (const e of G.enemies) {
-      if (e.damage < 1 || e.T.passive) continue;
+      if (e.damage < 1 || e.T.passive || e.T.boss) continue;
       const [x, y] = fighterPos(e, alpha);
       text(`${Math.floor(e.damage)}%`, x, y - e.h - 12, 22, dmgColor(e.damage), { align: 'center', skew: -0.1 });
     }
@@ -280,6 +658,7 @@ const Render = (() => {
   // Arrows at the screen edge for enemies that are alive but out of view.
   function drawOffscreen() {
     for (const e of G.enemies) {
+      if (!e.aggro) continue;
       const [sx, sy] = toScreen(e.x, e.y - e.h / 2);
       if (sx > -10 && sx < W + 10 && sy > -10 && sy < H + 10) continue;
       const x = clamp(sx, 26, W - 26), y = clamp(sy, 26, H - 26), a = Math.atan2(sy - y, sx - x);
@@ -290,16 +669,130 @@ const Render = (() => {
     }
   }
 
+  // ---- tower HUD ---------------------------------------------------------
+
+  function wrap(str, maxW) {
+    const lines = [];
+    let cur = '';
+    for (const w of str.split(' ')) {
+      const t = cur ? cur + ' ' + w : w;
+      if (cur && c.measureText(t).width > maxW) { lines.push(cur); cur = w; } else cur = t;
+    }
+    if (cur) lines.push(cur);
+    return lines;
+  }
+  function box(x, y, w, h, r) { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); }
+
+  // Visited rooms on the chunk grid, plus outlines of rooms seen through a door.
+  function drawMinimap() {
+    const s = Tower.s, cur = Tower.room, M = MAP;
+    let x0 = 1e9, x1 = -1e9, y1 = -1e9, y0 = 1e9;
+    for (const r of WORLD.rooms) { x0 = Math.min(x0, r.x); x1 = Math.max(x1, r.x + r.w); y0 = Math.min(y0, r.y); y1 = Math.max(y1, r.y + r.h); }
+    const rect = r => [M.x + (r.x - x0) * M.cw, M.y + (y1 - r.y - r.h) * M.ch, r.w * M.cw, r.h * M.ch];
+    c.fillStyle = 'rgba(0,0,0,0.42)';
+    box(M.x - 8, M.y - 8, (x1 - x0) * M.cw + 16, (y1 - y0) * M.ch + 16, 8); c.fill();
+    const TYPE = { save: '120,255,150', boss: '255,56,46', 'fast-travel': '80,225,255', reward: '255,205,90', arena: '255,138,48' };
+    const seen = new Map();
+    for (const r of WORLD.rooms) {
+      if (!s.visited[r.id]) continue;
+      for (const d of r.doors) if (!s.visited[d.to]) seen.set(d.to, d.lock && d.lock.startsWith('seal') && !s.open[Tower.edge(r.id, d.to)] ? RELICS[d.lock.slice(5)].col : 'white');
+    }
+    c.lineWidth = 1;
+    for (const [id, col] of seen) {
+      const [x, y, w, h] = rect(WORLD.rooms[id]);
+      c.strokeStyle = rgba(col, col === 'white' ? 0.3 : 0.75);
+      c.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
+    }
+    for (const r of WORLD.rooms) {
+      if (!s.visited[r.id]) continue;
+      const [x, y, w, h] = rect(r);
+      const done = (r.type === 'arena' && s.arenas[r.id]) || (r.type === 'boss' && s.bosses[r.id]);
+      c.fillStyle = TYPE[r.type] && !done ? `rgba(${TYPE[r.type]},0.8)` : 'rgba(205,210,230,0.5)';
+      c.fillRect(x + 1, y + 1, w - 2, h - 2);
+    }
+    const [x, y, w, h] = rect(cur);
+    c.fillStyle = '#fff'; c.fillRect(x + 1, y + 1, w - 2, h - 2);
+    c.strokeStyle = `rgba(255,56,46,${0.6 + 0.4 * Math.sin(G.frame * 0.15)})`; c.lineWidth = 2;
+    c.strokeRect(x, y, w, h);
+  }
+
+  function drawBossBar(e) {
+    const x = W / 2 - 270, w = 540, k = clamp(e.damage / e.T.limit, 0, 1), full = k >= 1, blink = 0.5 + 0.5 * Math.sin(G.frame * 0.3);
+    text(e.T.title, W / 2, 44, 24, '#fff', { align: 'center' });
+    c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(x - 3, 53, w + 6, 22);
+    c.fillStyle = full ? `rgba(255,${200 + 55 * blink | 0},${120 + 100 * blink | 0},1)` : dmgColor(60 + k * 130);
+    c.fillRect(x, 56, w * k, 16);
+    c.fillStyle = 'rgba(255,255,255,0.25)'; c.fillRect(x, 56, w * k, 4);
+    // guard
+    const broken = e.broken > 0, pk = broken ? e.broken / 170 : clamp(e.poise / e.T.poise, 0, 1);
+    c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(x - 3, 78, w + 6, 9);
+    c.fillStyle = broken ? `rgba(255,255,255,${0.6 + 0.4 * blink})` : `rgb(${COL.yellow})`;
+    c.fillRect(x, 80, w * pk, 5);
+    const note = full ? 'FINISH IT WITH A HEAVY HIT' : broken ? 'GUARD BROKEN.  LAUNCH IT INTO THE WALLS' : 'GUARD';
+    text(note, W / 2, 106, 15, full || broken ? '#ffd75a' : 'rgba(255,255,255,0.55)', { align: 'center', skew: 0, alpha: full ? 0.6 + 0.4 * blink : 1 });
+  }
+
+  function choiceRects(n) {
+    const w = 300, h = 236, gap = 28, x0 = W / 2 - (n * w + (n - 1) * gap) / 2;
+    return Array.from({ length: n }, (_, i) => ({ x: x0 + i * (w + gap), y: 250, w, h }));
+  }
+  function drawChoice() {
+    const ch = G.choice, n = ch.opts.length, a = Math.min(1, ch.t / 14);
+    c.fillStyle = `rgba(4,4,6,${0.78 * a})`; c.fillRect(0, 0, W, H);
+    text(n > 1 ? 'CHOOSE A CHARM' : 'A CHARM', W / 2, 196, 64, '#fff', { align: 'center', alpha: a, stroke: 'rgba(200,18,48,0.9)' });
+    choiceRects(n).forEach((r, i) => {
+      const id = ch.opts[i], C = CHARMS[id], sel = i === ch.sel, lift = sel ? -12 : 0;
+      c.globalAlpha = a;
+      c.fillStyle = sel ? 'rgba(26,26,36,0.97)' : 'rgba(14,14,20,0.94)';
+      box(r.x, r.y + lift, r.w, r.h, 12); c.fill();
+      c.lineWidth = sel ? 4 : 1.5; c.strokeStyle = sel ? `rgb(${COL[C.col]})` : 'rgba(255,255,255,0.22)'; c.stroke();
+      c.globalAlpha = a * (sel ? 1 : 0.55);
+      c.drawImage(SPR[C.col], r.x + r.w / 2 - 70, r.y + lift - 6, 140, 140);
+      gem(r.x + r.w / 2, r.y + lift + 62, 15, C.col, sel ? Math.sin(G.frame * 0.06) * 0.25 : 0);
+      c.globalAlpha = 1;
+      text(C.name, r.x + r.w / 2, r.y + lift + 136, 32, `rgb(${COL[C.col]})`, { align: 'center', alpha: a * (sel ? 1 : 0.7) });
+      c.font = '600 15px system-ui, -apple-system, "Segoe UI", sans-serif';
+      wrap(C.text, r.w - 44).forEach((ln, k) => plain(ln, r.x + r.w / 2, r.y + lift + 166 + k * 21, 15, `rgba(255,255,255,${(sel ? 0.92 : 0.6) * a})`, 'center'));
+    });
+    if (ch.t > 24) text(n > 1 ? (Input.usedTouch ? 'TAP A CHARM TO TAKE IT' : 'A / D  CHOOSE          J  TAKE') : (Input.usedTouch ? 'TAP TO TAKE IT' : 'J  TAKE'),
+      W / 2, 548, 22, 'rgba(255,255,255,0.85)', { align: 'center', skew: 0, alpha: 0.6 + 0.4 * Math.sin(G.frame * 0.12) });
+  }
+
+  function drawTowerHud(p) {
+    const s = Tower.s, rt = Tower.rt, R = REGIONS[Tower.region];
+    text(R.name, 28, 46, 30, '#fff', { alpha: 0.95 });
+    plain(`${s.kos} KOs     ${s.deaths} FALLS     ${s.charms.length} CHARMS${s.won ? '     TOWER CLEARED' : ''}`, 28, 70, 13, 'rgba(255,255,255,0.65)');
+    drawMinimap();
+
+    panel(W / 2, 'YOU', SKIN.player, p.damage, G.hud.pPop, p.dead);
+    s.relics.forEach((id, i) => gem(W / 2 - 134 - i * 30, 668, 11, RELICS[id].col));
+    s.charms.forEach((id, i) => {
+      const x = W / 2 + 130 + (i % 8) * 20, y = 656 + ((i / 8) | 0) * 22;
+      c.fillStyle = `rgb(${COL[CHARMS[id].col]})`; c.beginPath(); c.arc(x, y, 7, 0, TAU); c.fill();
+      c.strokeStyle = 'rgba(0,0,0,0.6)'; c.lineWidth = 2; c.stroke();
+    });
+    if (Charm.has('ward')) plain(Charm.t.ward > 0 ? `WARD ${Math.ceil(Charm.t.ward / 60)}s` : 'WARD READY', W / 2, 624, 12, Charm.t.ward > 0 ? 'rgba(255,255,255,0.4)' : `rgb(${COL.purple})`, 'center');
+
+    if (rt && rt.boss && rt.boss.e && !rt.boss.e.dead) drawBossBar(rt.boss.e);
+    if (rt && rt.arena && rt.arena.state === 'fight') plain(`WAVE ${rt.arena.wave + 1} / ${Tower.room.waves.length}     ${Game.remaining()} LEFT`, W / 2, 40, 14, 'rgba(255,255,255,0.75)', 'center');
+    if (Tower.hintT > 0) text(Tower.hint, W / 2, 596, 20, '#fff', { align: 'center', skew: 0, alpha: Math.min(1, Tower.hintT / 10) });
+    if (G.callout.t > 0) {
+      const t = 1 - G.callout.t / 80, sc = 1 + 1.4 * Math.pow(1 - Math.min(1, t * 5), 2);
+      text(G.callout.text, W / 2, 320, 84 * sc, '#ffd75a', { align: 'center', alpha: t < 0.75 ? 1 : (1 - t) * 4, stroke: 'rgba(200,18,48,0.95)' });
+    }
+  }
+
   function drawHud() {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.globalCompositeOperation = 'source-over';
     c.globalAlpha = 1;
-    const p = G.player, cb = G.combo, waves = G.mode === 'waves';
+    const p = G.player, cb = G.combo, tower = G.mode === 'tower', waves = G.mode === 'waves' || tower;
 
     if (G.hud.hurt > 0.02) { c.globalAlpha = Math.min(1, G.hud.hurt * 0.6); c.drawImage(hurtCv, 0, 0); c.globalAlpha = 1; }
     drawOffscreen();
 
-    if (waves) {
+    if (tower) drawTowerHud(p);
+    else if (waves) {
       panel(W / 2, 'YOU', SKIN.player, p.damage, G.hud.pPop, p.dead);
       for (let i = 0; i < 3; i++) icon(W / 2 + 132 + i * 22, 694, SKIN.player, 0.3, i < p.stocks ? 1 : 0.18);
     } else {
@@ -317,7 +810,7 @@ const Render = (() => {
     }
 
     // session stats
-    if (waves) {
+    if (tower) { /* drawn by drawTowerHud */ } else if (waves) {
       text(`WAVE ${Math.max(1, G.wave.n)}`, 28, 46, 30, '#fff', { alpha: 0.95 });
       plain(`${Game.remaining()} LEFT     ${G.kos} KOs     BEST WAVE ${G.bestWave}`, 28, 70, 13, 'rgba(255,255,255,0.65)');
     } else {
@@ -339,6 +832,7 @@ const Render = (() => {
     if (G.koT > 0 && !G.over) {
       const t = 1 - G.koT / 80, s = 1 + 1.6 * Math.pow(1 - Math.min(1, t * 5), 2), a = t < 0.75 ? 1 : (1 - t) * 4;
       if (!waves) text('K.O.', W / 2, 250, 150 * s, '#fff', { align: 'center', alpha: a, stroke: 'rgba(200,18,48,0.95)' });
+      else if (tower && Tower.rt && Tower.rt.boss && Tower.rt.boss.state === 'dead') text('FELLED', W / 2, 300, 120 * s, '#fff', { align: 'center', alpha: a, stroke: 'rgba(200,18,48,0.95)' });
       else if (G.multi.n >= 2) {
         const label = G.multi.n === 2 ? 'DOUBLE K.O.' : G.multi.n === 3 ? 'TRIPLE K.O.' : `${G.multi.n}x K.O.`;
         text(label, W / 2, 300, 70 * s, '#ffd75a', { align: 'center', alpha: a, stroke: 'rgba(200,18,48,0.95)' });
@@ -351,18 +845,31 @@ const Render = (() => {
       text('DEFEATED', W / 2, 300, 130, '#fff', { align: 'center', alpha: a, stroke: 'rgba(200,18,48,0.95)' });
       text(`REACHED WAVE ${G.wave.n}     ${G.kos} KOs     BEST COMBO ${cb.best}`, W / 2, 356, 28, '#ffd75a', { align: 'center', alpha: a });
       if (G.over.t > 50) text(Input.usedTouch ? 'TAP JAB TO GO AGAIN' : 'PRESS J OR SPACE TO GO AGAIN', W / 2, 420, 24, 'rgba(255,255,255,0.85)', { align: 'center', alpha: 0.6 + 0.4 * Math.sin(G.frame * 0.12), skew: 0 });
+    } else if (G.choice) {
+      drawChoice();
+    } else if (G.paused && tower) {
+      const s = Tower.s;
+      c.fillStyle = 'rgba(4,4,6,0.8)'; c.fillRect(0, 0, W, H);
+      text('PAUSED', W / 2, 150, 84, '#fff', { align: 'center' });
+      let y = 200;
+      for (const id of s.relics) { text(RELICS[id].name, W / 2 - 14, y, 20, `rgb(${COL[RELICS[id].col]})`, { align: 'right', skew: 0 }); plain(RELICS[id].text, W / 2 + 6, y - 2, 13, 'rgba(255,255,255,0.8)'); y += 26; }
+      for (const id of s.charms) { text(CHARMS[id].name, W / 2 - 14, y, 18, `rgb(${COL[CHARMS[id].col]})`, { align: 'right', skew: 0 }); plain(CHARMS[id].text, W / 2 + 6, y - 2, 13, 'rgba(255,255,255,0.8)'); y += 24; }
+      if (!s.relics.length && !s.charms.length) plain('NO CHARMS YET.  CLEAR A SEALED ARENA TO EARN ONE', W / 2, y, 14, 'rgba(255,255,255,0.6)', 'center');
+      text(Input.usedTouch ? 'PAUSE TO RESUME          RESTART  ABANDON THIS CLIMB' : 'P  RESUME          N  ABANDON THIS CLIMB AND START OVER          T  DOJO',
+        W / 2, 640, 20, 'rgba(255,255,255,0.8)', { align: 'center', skew: 0 });
     } else if (G.paused) {
       c.fillStyle = 'rgba(4,4,6,0.6)'; c.fillRect(0, 0, W, H);
       text('PAUSED', W / 2, 340, 110, '#fff', { align: 'center' });
       text('P TO RESUME', W / 2, 390, 22, 'rgba(255,255,255,0.8)', { align: 'center', skew: 0 });
     }
 
-    if (!Input.usedTouch && !G.over && (!waves || G.wave.n <= 1)) {
+    const early = tower ? Object.keys(Tower.s.visited).length <= 2 : G.mode === 'training' || G.wave.n <= 1;
+    if (!Input.usedTouch && !G.over && !G.choice && !(G.paused && tower) && early) {
       const lines = [
         'MOVE  A D     JUMP  W / SPACE     DASH  SHIFT (dodges attacks)     DROP  S',
         'J  JAB x3     K  LAUNCHER     L  SMASH (hold to charge)',
-        'IN THE AIR     J  SPIN     K  UP KICK     L  DIVE',
-        waves ? 'T  TRAINING MODE     R  RESTART     P  PAUSE     M  MUTE' : 'T  WAVES MODE     R  RESET DUMMY     1-4  SET DAMAGE     H  HITBOXES     M  MUTE',
+        tower ? 'THROW THEM INTO WALLS, CEILINGS, SPIKES AND EACH OTHER' : 'IN THE AIR     J  SPIN     K  UP KICK     L  DIVE',
+        tower ? 'T  DOJO     P  PAUSE AND CHARMS     M  MUTE' : G.mode === 'waves' ? 'T  TOWER     R  RESTART     P  PAUSE     M  MUTE' : 'T  ARENA WAVES     R  RESET DUMMY     1-4  SET DAMAGE     H  HITBOXES     M  MUTE',
       ];
       for (let i = 0; i < lines.length; i++) plain(lines[i], 28, 642 + i * 18, 12, 'rgba(255,255,255,0.5)');
     }
@@ -380,6 +887,7 @@ const Render = (() => {
       c.fillStyle = 'rgba(255,60,60,0.3)'; c.strokeStyle = 'rgba(255,90,90,1)';
       c.fillRect(b.x - b.hw, b.y - b.hh, b.hw * 2, b.hh * 2); c.strokeRect(b.x - b.hw, b.y - b.hh, b.hw * 2, b.hh * 2);
     }
+    if (Tiles.on) return;
     c.strokeStyle = 'rgba(255,255,255,0.25)'; c.setLineDash([12, 10]);
     c.strokeRect(BLAST.left, BLAST.top, BLAST.right - BLAST.left, BLAST.bottom - BLAST.top);
     c.setLineDash([]);
@@ -407,7 +915,8 @@ const Render = (() => {
     drawBackdrop();
     world(c);
     drawStage();
-    G.enemies.forEach((e, i) => drawShadow(e, pos[i][0], pos[i][1]));
+    if (Tiles.on) drawRoomProps();
+    G.enemies.forEach((e, i) => { if (!e.asleep) drawShadow(e, pos[i][0], pos[i][1]); });
     if (!p.dead) drawShadow(p, px, py);
     FX.drawDust(c);
     G.enemies.forEach((e, i) => {
@@ -430,6 +939,7 @@ const Render = (() => {
     g.clearRect(0, 0, W, H);
     g.globalCompositeOperation = 'lighter';
     world(g);
+    if (Tiles.on) drawRoomGlow();
     FX.drawGlow(g);
     // launched fighters burn hot at the core of their trail
     G.enemies.forEach((e, i) => {
@@ -464,8 +974,9 @@ const Render = (() => {
     c.globalAlpha = 1;
     c.globalCompositeOperation = 'source-over';
     c.drawImage(vigCv, 0, 0);
+    if (Tiles.on && Tower.fade > 0) { c.fillStyle = `rgba(0,0,0,${Math.min(1, Tower.fade)})`; c.fillRect(0, 0, W, H); }
     drawHud();
   }
 
-  return { init, frame };
+  return { init, frame, choiceRects };
 })();
