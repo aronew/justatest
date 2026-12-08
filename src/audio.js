@@ -1,0 +1,153 @@
+'use strict';
+// All sound is synthesised with WebAudio, so there are no audio files to load.
+
+const Sfx = (() => {
+  let ac = null, master = null, noiseBuf = null, muted = false;
+  let chargeOsc = null, chargeGain = null;
+
+  function init() {
+    if (ac) { if (ac.state === 'suspended') ac.resume().catch(() => {}); return; }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      ac = new AC();
+      master = ac.createGain();
+      master.gain.value = muted ? 0 : 0.55;
+      const comp = ac.createDynamicsCompressor();
+      comp.threshold.value = -14; comp.ratio.value = 6; comp.attack.value = 0.002; comp.release.value = 0.18;
+      master.connect(comp); comp.connect(ac.destination);
+      noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      if (ac.state === 'suspended') ac.resume().catch(() => {});
+    } catch (e) { ac = null; }
+  }
+
+  function tone(type, f0, f1, dur, vol, delay = 0) {
+    if (!ac) return;
+    const t = ac.currentTime + delay;
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + dur + 0.02);
+  }
+
+  function noise(dur, vol, type, f0, f1, q = 1, delay = 0) {
+    if (!ac) return;
+    const t = ac.currentTime + delay;
+    const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = noiseBuf; s.loop = true;
+    f.type = type; f.Q.value = q;
+    f.frequency.setValueAtTime(f0, t);
+    f.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f); f.connect(g); g.connect(master);
+    s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02);
+  }
+
+  // Each hit in a combo rings one semitone higher, up to an octave.
+  const comboPitch = combo => Math.pow(2, Math.min(Math.max(combo - 1, 0), 12) / 12);
+
+  return {
+    init,
+    get muted() { return muted; },
+    toggleMute() {
+      muted = !muted;
+      if (master) master.gain.value = muted ? 0 : 0.55;
+      return muted;
+    },
+
+    swoosh(power) {
+      const p = power / 3;
+      noise(0.11 + p * 0.12, 0.10 + p * 0.10, 'bandpass', 500 + p * 300, 2600 - p * 900, 1.4);
+    },
+
+    hit(power, combo) {
+      const p = power / 3, pitch = comboPitch(combo);
+      noise(0.05 + p * 0.09, 0.28 + p * 0.25, 'bandpass', 2400 - p * 900, 500, 0.8);
+      tone('sine', 190 - p * 50, 48, 0.09 + p * 0.12, 0.5 + p * 0.3);
+      tone('square', 1500, 700, 0.018, 0.12);
+      tone('triangle', 520 * pitch, 500 * pitch, 0.09, 0.16);
+      tone('sine', 1040 * pitch, 1040 * pitch, 0.06, 0.07);
+    },
+
+    // The dry "tink" as the screen freezes on a killing blow.
+    killFreeze() {
+      tone('sine', 3200, 2900, 0.5, 0.16);
+      tone('sine', 4800, 4500, 0.35, 0.07);
+      tone('square', 180, 60, 0.05, 0.3);
+      noise(0.04, 0.4, 'highpass', 3000, 2000);
+    },
+
+    // The release when the freeze ends and the target is launched.
+    killBoom() {
+      tone('sine', 150, 26, 0.9, 0.95);
+      tone('sawtooth', 320, 40, 0.28, 0.35);
+      noise(0.7, 0.6, 'lowpass', 5000, 120, 0.7);
+      noise(0.25, 0.4, 'bandpass', 1800, 300, 0.6);
+      noise(1.2, 0.12, 'lowpass', 700, 80, 0.5, 0.08);
+    },
+
+    heavy() {
+      tone('sine', 130, 34, 0.45, 0.8);
+      noise(0.3, 0.45, 'lowpass', 3800, 200, 0.7);
+      tone('sawtooth', 240, 60, 0.12, 0.22);
+    },
+
+    bounce(speed) {
+      const v = clamp(speed / 18, 0.2, 1);
+      tone('sine', 110, 40, 0.16, 0.5 * v);
+      noise(0.12, 0.3 * v, 'lowpass', 1400, 200);
+    },
+
+    ko() {
+      noise(1.1, 0.7, 'lowpass', 7000, 90, 0.6);
+      noise(0.5, 0.35, 'highpass', 5000, 1200, 0.7);
+      tone('sawtooth', 660, 55, 0.9, 0.22);
+      tone('sawtooth', 664, 52, 0.9, 0.22);
+      tone('sine', 90, 24, 1.1, 0.9);
+      tone('square', 1320, 440, 0.25, 0.08);
+    },
+
+    jump(second) {
+      tone('sine', second ? 420 : 300, second ? 760 : 520, 0.08, 0.14);
+      noise(0.06, 0.05, 'highpass', 1800, 3000);
+    },
+    dash() { noise(0.14, 0.16, 'bandpass', 900, 3200, 1.2); },
+    land(speed) {
+      const v = clamp(speed / 16, 0.15, 1);
+      tone('sine', 90, 45, 0.07, 0.25 * v);
+      noise(0.05, 0.1 * v, 'lowpass', 900, 300);
+    },
+    respawn() { tone('sine', 300, 900, 0.25, 0.12); tone('triangle', 600, 1800, 0.25, 0.06); },
+
+    chargeStart() {
+      if (!ac || chargeOsc) return;
+      const t = ac.currentTime;
+      chargeOsc = ac.createOscillator(); chargeGain = ac.createGain();
+      chargeOsc.type = 'sawtooth';
+      chargeOsc.frequency.setValueAtTime(70, t);
+      chargeOsc.frequency.exponentialRampToValueAtTime(380, t + 0.8);
+      chargeGain.gain.setValueAtTime(0.0001, t);
+      chargeGain.gain.exponentialRampToValueAtTime(0.11, t + 0.5);
+      const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1400;
+      chargeOsc.connect(f); f.connect(chargeGain); chargeGain.connect(master);
+      chargeOsc.start(t);
+    },
+    chargeStop() {
+      if (!ac || !chargeOsc) return;
+      const t = ac.currentTime;
+      chargeGain.gain.cancelScheduledValues(t);
+      chargeGain.gain.setValueAtTime(Math.max(0.0001, chargeGain.gain.value), t);
+      chargeGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+      chargeOsc.stop(t + 0.07);
+      chargeOsc = null; chargeGain = null;
+    },
+  };
+})();

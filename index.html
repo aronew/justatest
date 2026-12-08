@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hit Lab</title>
+<meta name="claude:search" content="Hit Lab is a browser prototype of a platform-fighter combat system. You control a red capsule on a floating stage and hit a blue training dummy with jabs, a launcher, aerials, a dive and a chargeable smash; damage percent raises knockback until a hit sends the dummy past the edge for a KO. Dark arena with glowing slash arcs, sparks, hit-stop, black-and-white impact frames and screen shake. Keyboard, gamepad and touch controls.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
+    font-family: "Anton", "Impact", "Arial Narrow", sans-serif; -webkit-user-select: none; user-select: none; touch-action: none; }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #cv { width: min(100vw, calc(100vh * 16 / 9)); height: auto; aspect-ratio: 16 / 9; display: block; background: #08080b; }
+
+  #start { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; background: rgba(4, 4, 6, 0.86); cursor: pointer; text-align: center; padding: 16px; }
+  #start.hidden { display: none; }
+  #start h1 { margin: 0; font-size: clamp(48px, 11vw, 120px); font-weight: 400; letter-spacing: 0.04em; font-style: italic;
+    color: #fff; text-shadow: 0 0 28px rgba(255, 56, 46, 0.9), 0 0 4px #ff382e; line-height: 1; }
+  #start p { margin: 0; font-family: system-ui, sans-serif; font-size: clamp(12px, 1.7vw, 16px); color: rgba(255, 255, 255, 0.72); max-width: 640px; line-height: 1.5; }
+  #start table { font-family: system-ui, sans-serif; font-size: clamp(11px, 1.5vw, 14px); color: rgba(255, 255, 255, 0.8); border-collapse: collapse; }
+  #start td { padding: 2px 10px; text-align: left; }
+  #start td:first-child { text-align: right; color: #ff8a3c; font-weight: 700; white-space: nowrap; }
+  #go { font: inherit; font-size: clamp(18px, 3vw, 28px); letter-spacing: 0.08em; color: #fff; background: #d3202a; border: 0;
+    padding: 10px 34px; border-radius: 6px; cursor: pointer; box-shadow: 0 0 30px rgba(255, 56, 46, 0.6); }
+  .keys { display: block; }
+  .touchnote { display: none; }
+
+  #touch { position: absolute; inset: 0; pointer-events: none; display: none; }
+  #touch button { pointer-events: auto; position: absolute; font: inherit; color: #fff; background: rgba(255, 255, 255, 0.10);
+    border: 2px solid rgba(255, 255, 255, 0.35); border-radius: 50%; width: 64px; height: 64px; font-size: 13px; letter-spacing: 0.04em;
+    touch-action: none; -webkit-tap-highlight-color: transparent; padding: 0; }
+  #touch button.on { background: rgba(255, 80, 60, 0.5); border-color: #fff; }
+  #touch .l { left: max(14px, env(safe-area-inset-left)); bottom: 26px; }
+  #touch .r { left: calc(max(14px, env(safe-area-inset-left)) + 76px); bottom: 26px; }
+  #touch .dn { left: calc(max(14px, env(safe-area-inset-left)) + 38px); bottom: 98px; width: 54px; height: 54px; }
+  #touch .jump { right: calc(max(14px, env(safe-area-inset-right)) + 76px); bottom: 18px; }
+  #touch .atk { right: max(14px, env(safe-area-inset-right)); bottom: 52px; background: rgba(255, 80, 60, 0.22); }
+  #touch .launch { right: calc(max(14px, env(safe-area-inset-right)) + 60px); bottom: 96px; background: rgba(255, 150, 50, 0.22); }
+  #touch .smash { right: max(14px, env(safe-area-inset-right)); bottom: 130px; background: rgba(255, 40, 40, 0.34); }
+  #touch .dash { right: calc(max(14px, env(safe-area-inset-right)) + 144px); bottom: 62px; width: 54px; height: 54px; }
+  #touch .sys { top: max(10px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); width: auto; height: 34px;
+    border-radius: 17px; padding: 0 14px; font-size: 12px; }
+  @media (pointer: coarse) {
+    #touch { display: block; }
+    .keys { display: none; }
+    .touchnote { display: block; }
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="cv" width="1280" height="720"></canvas>
+  <div id="touch">
+    <button class="l" data-act="left">&#9664;</button>
+    <button class="r" data-act="right">&#9654;</button>
+    <button class="dn" data-act="down">&#9660;</button>
+    <button class="jump" data-act="jump">JUMP</button>
+    <button class="dash" data-act="dash">DASH</button>
+    <button class="atk" data-act="atk">JAB</button>
+    <button class="launch" data-act="launch">LAUNCH</button>
+    <button class="smash" data-act="smash">SMASH</button>
+    <button class="sys" data-sys="KeyR">RESET DUMMY</button>
+  </div>
+  <div id="start">
+    <h1>HIT LAB</h1>
+    <p>Beat up the dummy. Its damage climbs with every hit, and the higher it gets the further it flies. Launch it off the screen for a KO.</p>
+    <table class="keys">
+      <tr><td>A / D</td><td>move</td><td>W / Space</td><td>jump (twice)</td></tr>
+      <tr><td>J</td><td>jab, three times for a string</td><td>Shift</td><td>dash</td></tr>
+      <tr><td>K</td><td>launcher</td><td>L</td><td>smash, hold to charge</td></tr>
+      <tr><td>in the air</td><td>J spin, K up kick, L dive</td><td>R</td><td>reset dummy</td></tr>
+    </table>
+    <p class="keys">Arrow keys with Z / X / C work too, and so does a gamepad.</p>
+    <p class="touchnote">Use the on-screen buttons. In the air, JAB spins, LAUNCH kicks upward and SMASH dives.</p>
+    <button id="go" type="button">START</button>
+  </div>
+</div>
+<script src="src/core.js"></script>
+<script src="src/moves.js"></script>
+<script src="src/input.js"></script>
+<script src="src/audio.js"></script>
+<script src="src/fx.js"></script>
+<script src="src/fighter.js"></script>
+<script src="src/render.js"></script>
+<script src="src/main.js"></script>
+</body>
+</html>
