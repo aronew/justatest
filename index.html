@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Hit Lab</title>
-<meta name="claude:search" content="Hit Lab is a browser prototype of a platform-fighter combat system. You control a red capsule on a floating stage and hit a blue training dummy with jabs, a launcher, aerials, a dive and a chargeable smash; damage percent raises knockback until a hit sends the dummy past the edge for a KO. Dark arena with glowing slash arcs, sparks, hit-stop, black-and-white impact frames and screen shake. Keyboard, gamepad and touch controls.">
+<meta name="claude:search" content="Hit Lab is a browser prototype of a roguelite platform fighter, an arena brawler. You control a red capsule on a floating stage and fight waves of capsule enemies with jabs, a launcher, aerials, a dive and a chargeable smash; damage percent raises knockback until a hit sends an enemy off the screen, and launched enemies knock into each other. Dark arena with glowing slash arcs, sparks, hit-stop, black-and-white impact frames and screen shake. Includes a training mode. Keyboard, gamepad and touch controls.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Anton&display=swap" rel="stylesheet">
@@ -15,7 +15,7 @@
   #cv { width: min(100vw, calc(100vh * 16 / 9)); height: auto; aspect-ratio: 16 / 9; display: block; background: #08080b; }
 
   #start { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 14px; background: rgba(4, 4, 6, 0.86); cursor: pointer; text-align: center; padding: 16px; }
+    gap: 14px; background: rgba(4, 4, 6, 0.86); text-align: center; padding: 16px; }
   #start.hidden { display: none; }
   #start h1 { margin: 0; font-size: clamp(48px, 11vw, 120px); font-weight: 400; letter-spacing: 0.04em; font-style: italic;
     color: #fff; text-shadow: 0 0 28px rgba(255, 56, 46, 0.9), 0 0 4px #ff382e; line-height: 1; }
@@ -23,8 +23,10 @@
   #start table { font-family: system-ui, sans-serif; font-size: clamp(11px, 1.5vw, 14px); color: rgba(255, 255, 255, 0.8); border-collapse: collapse; }
   #start td { padding: 2px 10px; text-align: left; }
   #start td:first-child { text-align: right; color: #ff8a3c; font-weight: 700; white-space: nowrap; }
-  #go { font: inherit; font-size: clamp(18px, 3vw, 28px); letter-spacing: 0.08em; color: #fff; background: #d3202a; border: 0;
+  .row { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }
+  .go { font: inherit; font-size: clamp(18px, 3vw, 28px); letter-spacing: 0.08em; color: #fff; background: #d3202a; border: 0;
     padding: 10px 34px; border-radius: 6px; cursor: pointer; box-shadow: 0 0 30px rgba(255, 56, 46, 0.6); }
+  .go.alt { background: #2a2c36; box-shadow: none; border: 1px solid rgba(255, 255, 255, 0.25); }
   .keys { display: block; }
   .touchnote { display: none; }
 
@@ -43,6 +45,7 @@
   #touch .dash { right: calc(max(14px, env(safe-area-inset-right)) + 144px); bottom: 62px; width: 54px; height: 54px; }
   #touch .sys { top: max(10px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); width: auto; height: 34px;
     border-radius: 17px; padding: 0 14px; font-size: 12px; }
+  #touch .sys2 { right: calc(max(14px, env(safe-area-inset-right)) + 84px); }
   @media (pointer: coarse) {
     #touch { display: block; }
     .keys { display: none; }
@@ -62,20 +65,24 @@
     <button class="atk" data-act="atk">JAB</button>
     <button class="launch" data-act="launch">LAUNCH</button>
     <button class="smash" data-act="smash">SMASH</button>
-    <button class="sys" data-sys="KeyR">RESET DUMMY</button>
+    <button class="sys" data-sys="KeyT">MODE</button>
+    <button class="sys sys2" data-sys="KeyR">RESTART</button>
   </div>
   <div id="start">
     <h1>HIT LAB</h1>
-    <p>Beat up the dummy. Its damage climbs with every hit, and the higher it gets the further it flies. Launch it off the screen for a KO.</p>
+    <p>Enemies drop in by the wave. Every hit raises their damage, and the higher it gets the further they fly. Knock them off the screen, or into each other.</p>
     <table class="keys">
       <tr><td>A / D</td><td>move</td><td>W / Space</td><td>jump (twice)</td></tr>
-      <tr><td>J</td><td>jab, three times for a string</td><td>Shift</td><td>dash</td></tr>
+      <tr><td>J</td><td>jab, three times for a string</td><td>Shift</td><td>dash, dodges attacks</td></tr>
       <tr><td>K</td><td>launcher</td><td>L</td><td>smash, hold to charge</td></tr>
-      <tr><td>in the air</td><td>J spin, K up kick, L dive</td><td>R</td><td>reset dummy</td></tr>
+      <tr><td>in the air</td><td>J spin, K up kick, L dive</td><td>T</td><td>switch mode</td></tr>
     </table>
     <p class="keys">Arrow keys with Z / X / C work too, and so does a gamepad.</p>
-    <p class="touchnote">Use the on-screen buttons. In the air, JAB spins, LAUNCH kicks upward and SMASH dives.</p>
-    <button id="go" type="button">START</button>
+    <p class="touchnote">Use the on-screen buttons. In the air, JAB spins, LAUNCH kicks upward and SMASH dives. DASH dodges attacks.</p>
+    <div class="row">
+      <button class="go" type="button" data-start="waves">FIGHT</button>
+      <button class="go alt" type="button" data-start="training">TRAINING</button>
+    </div>
   </div>
 </div>
 <script src="src/core.js"></script>
@@ -84,6 +91,7 @@
 <script src="src/audio.js"></script>
 <script src="src/fx.js"></script>
 <script src="src/fighter.js"></script>
+<script src="src/enemies.js"></script>
 <script src="src/render.js"></script>
 <script src="src/main.js"></script>
 </body>

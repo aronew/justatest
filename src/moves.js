@@ -31,3 +31,25 @@ const MOVES = {
 
 // Ground shockwave when a dive lands next to a grounded target.
 const DIVE_SHOCK = { name: 'shock', dmg: 5, bkb: 10, kbg: 0.03, angle: 78, hitstop: 5, power: 1, range: 120 };
+
+// Enemy types. `weight` scales how far they fly (higher = lighter). `jumps` and
+// `boost` are what they can spend recovering to the stage after a launch.
+// Attack specs use the same damage / knockback fields as the player's moves.
+const ENEMY = {
+  dummy: { name: 'dummy', hw: 22, h: 92, weight: 1, jumps: 1, boost: 1, drift: 5.5, skin: 'dummy', passive: true },
+
+  // Walks up and swipes. The baseline enemy.
+  grunt: { name: 'grunt', hw: 22, h: 92, weight: 1, jumps: 1, boost: 0, drift: 4.6, speed: 2.9, skin: 'grunt', glow: 'blue',
+    atk: { range: 110, windup: 22, active: 5, recovery: 28, cd: [45, 110], dmg: 7, bkb: 6.5, kbg: 0.07, angle: 38,
+      box: { cx: 50, cy: -50, hw: 50, hh: 38 }, lunge: 8.5 } },
+
+  // Small and light: leaps at the player, and flies a long way when hit.
+  hopper: { name: 'hopper', hw: 16, h: 62, weight: 1.35, jumps: 1, boost: 0, drift: 5.5, speed: 4.2, skin: 'hopper', glow: 'green',
+    atk: { range: 280, windup: 18, recovery: 34, cd: [70, 150], dmg: 5, bkb: 5.5, kbg: 0.06, angle: 50,
+      box: { cx: 0, cy: -31, hw: 28, hh: 36 } } },
+
+  // Big and heavy. Light hits do not flinch it until it is worn down; its slam hits both sides.
+  brute: { name: 'brute', hw: 32, h: 124, weight: 0.6, jumps: 1, boost: 0, drift: 3.2, speed: 1.5, skin: 'brute', glow: 'purple',
+    armor: 60,
+    atk: { range: 125, windup: 44, active: 5, recovery: 52, cd: [70, 140], dmg: 14, bkb: 9.5, kbg: 0.1, angle: 62, reach: 170 } },
+};

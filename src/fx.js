@@ -309,25 +309,28 @@ const FX = {
     this.light(x, y, rand(200, 280), 'red', 3, 0.45);
     this.light(x, y, rand(60, 110), 'hot', 3, 0.7);
   },
-  killRelease(x, y, ang) {
-    const back = ang + Math.PI;
-    this.glint(x, y, 260, { rot: ang, life: 14 });
-    this.arc(x, y, 130, ang - 1.9, ang + 1.9, { w: 52, col: 'red', life: 18 });
-    this.arc(x, y, 90, back - 1.5, back + 1.5, { w: 26, col: 'crimson', life: 20, core: 0.1 });
-    this.sparkBurst(x, y, ang, 0.4, 60, 12, 46, { cols: ['white', 'hot', 'yellow', 'orange', 'red'], life: 26 });
-    this.sparkBurst(x, y, 0, Math.PI, 30, 5, 20, { cols: ['red', 'crimson', 'pink', 'teal'] });
-    this.emberBurst(x, y, 46, 11, { life: 70 });
-    this.ring(x, y, 16, 300, { w: 22, life: 22, col: 'hot' });
-    this.ring(x, y, 10, 210, { w: 12, life: 16, col: 'red', rot: ang, sy: 0.4 });
-    this.ring(x, y, 10, 150, { w: 6, life: 26, col: 'teal', rot: ang + 0.5, sy: 0.3 });
-    this.lineBurst(x, y, 30, { ang, spread: 0.32, d0: 50, scale: 2, cols: ['white', 'hot', 'red', 'teal'] });
-    this.lineBurst(x, y, 12, { d0: 60, scale: 1, cols: ['white', 'red'] });
-    this.boltBurst(x, y, 8, 40, 280, { col: 'red', life: 9, w: 4 });
-    this.beam(x, y, ang, 900, 60, { life: 16 });
-    this.light(x, y, 520, 'red', 34, 0.8);
-    this.light(x, y, 220, 'hot', 14, 0.6);
-    this.flashScreen(0.45, 'hot');
-    this.shake(1.2, ang);
+  // `k` scales the burst: 1 for a wave-ending kill, about half for a kill mid-fight.
+  killRelease(x, y, ang, k = 1) {
+    const back = ang + Math.PI, n = v => Math.max(1, Math.round(v * k));
+    this.glint(x, y, 260 * k, { rot: ang, life: 14 });
+    this.arc(x, y, 130 * k, ang - 1.9, ang + 1.9, { w: 52 * k, col: 'red', life: 18 });
+    this.arc(x, y, 90 * k, back - 1.5, back + 1.5, { w: 26 * k, col: 'crimson', life: 20, core: 0.1 });
+    this.sparkBurst(x, y, ang, 0.4, n(60), 12, 46 * (0.6 + 0.4 * k), { cols: ['white', 'hot', 'yellow', 'orange', 'red'], life: 26 });
+    this.sparkBurst(x, y, 0, Math.PI, n(30), 5, 20, { cols: ['red', 'crimson', 'pink', 'teal'] });
+    this.emberBurst(x, y, n(46), 11, { life: 70 });
+    this.ring(x, y, 16, 300 * k, { w: 22 * k, life: 22, col: 'hot' });
+    this.ring(x, y, 10, 210 * k, { w: 12, life: 16, col: 'red', rot: ang, sy: 0.4 });
+    this.lineBurst(x, y, n(30), { ang, spread: 0.32, d0: 50, scale: 2 * k, cols: ['white', 'hot', 'red', 'teal'] });
+    this.boltBurst(x, y, n(8), 40, 280 * k, { col: 'red', life: 9, w: 4 });
+    this.light(x, y, 520 * k, 'red', 34, 0.8);
+    if (k >= 1) {
+      this.ring(x, y, 10, 150, { w: 6, life: 26, col: 'teal', rot: ang + 0.5, sy: 0.3 });
+      this.lineBurst(x, y, 12, { d0: 60, scale: 1, cols: ['white', 'red'] });
+      this.beam(x, y, ang, 900, 60, { life: 16 });
+      this.light(x, y, 220, 'hot', 14, 0.6);
+    }
+    this.flashScreen(0.45 * k, 'hot');
+    this.shake(1.2 * k, ang);
   },
 
   groundBounce(x, y, speed) {
@@ -359,27 +362,107 @@ const FX = {
     this.flashScreen(0.08, 'orange');
     this.shake(0.5, Math.PI / 2);
   },
-  // The column of light when the target crosses a blast line.
-  koBlast(x, y, ang) {
-    this.beam(x, y, ang, 1500, 150, { life: 44, cols: ['crimson', 'red', 'orange', 'hot', 'white'] });
-    this.beam(x, y, ang + 0.05, 1300, 60, { life: 34, cols: ['teal', 'white'] });
-    this.beam(x, y, ang - 0.06, 1200, 46, { life: 30, cols: ['pink', 'white'] });
-    this.sparkBurst(x, y, ang, 0.5, 90, 8, 50, { cols: ['white', 'hot', 'yellow', 'orange', 'red', 'teal', 'pink'], life: 34, grav: 0.08 });
-    this.emberBurst(x + Math.cos(ang) * 120, y + Math.sin(ang) * 120, 50, 14, { life: 80 });
-    for (let i = 0; i < 4; i++) {
-      const d = 90 + i * 120;
-      this.ring(x + Math.cos(ang) * d, y + Math.sin(ang) * d, 20, 190 - i * 26, { rot: ang, sy: 0.32, w: 12 - i * 2, col: i % 2 ? 'red' : 'hot', life: 20 + i * 5 });
+  // The column of light when someone crosses a blast line. `k` scales it down for
+  // kills mid-fight; the player's own KO uses cold colours.
+  koBlast(x, y, ang, k = 1, isPlayer = false) {
+    const n = v => Math.max(1, Math.round(v * k));
+    const cols = isPlayer ? ['violet', 'blue', 'cyan', 'white', 'white'] : ['crimson', 'red', 'orange', 'hot', 'white'];
+    this.beam(x, y, ang, 1500 * (0.6 + 0.4 * k), 150 * k, { life: 30 + 14 * k, cols });
+    if (k >= 1) {
+      this.beam(x, y, ang + 0.05, 1300, 60, { life: 34, cols: ['teal', 'white'] });
+      this.beam(x, y, ang - 0.06, 1200, 46, { life: 30, cols: ['pink', 'white'] });
     }
-    this.lineBurst(x, y, 34, { ang, spread: 0.5, d0: 60, scale: 2.6, cols: ['white', 'hot', 'red', 'teal'] });
-    this.light(x + Math.cos(ang) * 200, y + Math.sin(ang) * 200, 720, 'red', 44, 0.8);
-    this.flashScreen(0.55, 'hot');
-    this.shake(1.3, ang);
+    this.sparkBurst(x, y, ang, 0.5, n(90), 8, 50, { cols: isPlayer ? ['white', 'cyan', 'blue', 'purple'] : ['white', 'hot', 'yellow', 'orange', 'red', 'teal', 'pink'], life: 34, grav: 0.08 });
+    this.emberBurst(x + Math.cos(ang) * 120, y + Math.sin(ang) * 120, n(50), 14, { life: 80, col: isPlayer ? 'cyan' : undefined });
+    for (let i = 0; i < (k >= 1 ? 4 : 2); i++) {
+      const d = 90 + i * 120;
+      this.ring(x + Math.cos(ang) * d, y + Math.sin(ang) * d, 20, (190 - i * 26) * k, { rot: ang, sy: 0.32, w: 12 - i * 2, col: isPlayer ? 'cyan' : (i % 2 ? 'red' : 'hot'), life: 20 + i * 5 });
+    }
+    this.lineBurst(x, y, n(34), { ang, spread: 0.5, d0: 60, scale: 2.6 * k, cols: isPlayer ? ['white', 'cyan', 'blue'] : ['white', 'hot', 'red', 'teal'] });
+    this.light(x + Math.cos(ang) * 200, y + Math.sin(ang) * 200, 720 * k, isPlayer ? 'blue' : 'red', 44, 0.8);
+    this.flashScreen(0.55 * k, isPlayer ? 'cyan' : 'hot');
+    this.shake(1.3 * k, ang);
   },
-  respawn(x, y) {
-    this.ring(x, y - 46, 120, 10, { w: 4, col: 'blue', life: 18 });
+  respawn(x, y, col = 'blue') {
+    this.ring(x, y - 46, 120, 10, { w: 4, col, life: 18 });
     this.ring(x, y - 46, 10, 90, { w: 6, col: 'white', life: 14 });
-    this.light(x, y - 46, 200, 'blue', 18, 0.5);
-    for (let i = 0; i < 10; i++) this.ember(x + rand(-30, 30), y - rand(0, 90), rand(-1, 1), rand(-2, 0), { col: pick(['blue', 'white']), life: rand(20, 40) });
+    this.light(x, y - 46, 200, col, 18, 0.5);
+    for (let i = 0; i < 10; i++) this.ember(x + rand(-30, 30), y - rand(0, 90), rand(-1, 1), rand(-2, 0), { col: pick([col, 'white']), life: rand(20, 40) });
+  },
+
+  // ---- enemies ----------------------------------------------------------
+
+  // Called every frame while an enemy is about to drop in at (x, groundY).
+  spawnMark(x, y, t, col) {
+    if (t % 8 === 0) this.ring(x, y - 2, 70, 8, { sy: 0.28, w: 4, col, life: 12 });
+    if (t % 3 === 0) this.spark(x + rand(-26, 26), y - rand(0, 300), Math.PI / 2, rand(6, 14), { col, grav: 0, life: 10, w: 2, len: 3 });
+    this.light(x, y - 10, 110, col, 3, 0.35);
+    if (t === 1) {
+      this.ring(x, y - 300, 10, 80, { w: 6, col: 'white', life: 12 });
+      this.light(x, y - 300, 200, col, 12, 0.6);
+    }
+  },
+  // The warning flash when an enemy commits to an attack.
+  telegraph(e) {
+    const col = e.T.glow, y = e.y - e.h - 22;
+    this.glint(e.x, y, e.type === 'brute' ? 78 : 50, { rot: 0, col, life: 14 });
+    this.ring(e.x, e.y - e.h / 2, e.h * 0.9, 12, { w: 4, col, life: Math.min(22, e.T.atk.windup) });
+    this.light(e.x, e.y - e.h / 2, e.h * 1.5, col, 12, 0.4);
+  },
+  enemySwing(e) {
+    const f = e.facing, cy = e.y - 50, A = a => (f > 0 ? a : Math.PI - a);
+    this.arc(e.x + f * 16, cy, 84, A(-1.2), A(1.15), { w: 24, col: 'blue', life: 11, follow: e, sy: 0.7 });
+    this.arc(e.x + f * 16, cy, 70, A(-1.0), A(1.0), { w: 12, col: 'cyan', life: 13, follow: e, sy: 0.7, core: 0 });
+    this.sparkBurst(e.x + f * 60, cy, A(0), 0.6, 5, 4, 10, { cols: ['white', 'cyan', 'blue'] });
+  },
+  bruteSlam(e, reach) {
+    const x = e.x, y = e.y;
+    this.ring(x, y, 20, reach, { sy: 0.24, w: 16, col: 'purple', life: 16 });
+    this.ring(x, y, 12, reach * 0.7, { sy: 0.24, w: 8, col: 'white', life: 12 });
+    this.ring(x, y, 10, reach * 1.1, { sy: 0.24, w: 6, col: 'violet', life: 22 });
+    for (let i = 0; i < 22; i++) {
+      const s = randSign(), d = rand(0, reach);
+      this.spark(x + s * d, y, -Math.PI / 2 + s * rand(0, 0.5), rand(6, 22) * (1 - d / reach * 0.6), { col: pick(['white', 'purple', 'violet', 'pink']), life: rand(12, 24), w: rand(1.5, 3.5) });
+    }
+    for (let i = 0; i < 12; i++) { const s = randSign(); this.puff(x + s * rand(0, reach * 0.8), y - 4, s * rand(2, 7), rand(-1.6, 0), rand(12, 24)); }
+    this.lineBurst(x, y, 10, { ang: -Math.PI / 2, spread: 1.1, d0: 20, scale: 1, cols: ['white', 'purple'] });
+    this.light(x, y - 10, reach * 1.9, 'purple', 18, 0.65);
+    this.flashScreen(0.07, 'purple');
+    this.shake(0.55, Math.PI / 2);
+  },
+  // The player takes a hit: cold colours so it never reads as one of their own.
+  playerHit(x, y, ang, kb, col = 'blue') {
+    const k = clamp(kb / 12, 0.5, 1.6);
+    this.glint(x, y, 90 * k, { col });
+    this.arc(x, y, 56 * k, ang - 1.6, ang + 1.6, { w: 20 * k, col, life: 11 });
+    this.sparkBurst(x, y, ang, 0.8, Math.round(16 * k), 6, 20 * k, { cols: ['white', 'cyan', col] });
+    this.ring(x, y, 8, 90 * k, { w: 9, life: 12, col: 'white' });
+    this.lineBurst(x, y, Math.round(8 * k), { ang, spread: 0.4, d0: 30, cols: ['white', col] });
+    this.light(x, y, 200 * k, col, 14, 0.6);
+    this.flashScreen(0.1 * k, col);
+    this.shake(0.4 * k, ang);
+  },
+  armorHit(x, y, dir) {
+    this.glint(x, y, 40, { col: 'purple', life: 7 });
+    this.ring(x, y, 6, 34, { w: 4, life: 7, col: 'white' });
+    this.sparkBurst(x, y, dir > 0 ? Math.PI : 0, 0.9, 6, 4, 11, { cols: ['white', 'purple'], life: 10 });
+    this.shake(0.08);
+  },
+  chainMark(x, y) {
+    this.ring(x, y, 10, 120, { w: 10, life: 14, col: 'teal' });
+    this.glint(x, y, 120, { col: 'teal', life: 11 });
+    this.sparkBurst(x, y, 0, Math.PI, 12, 5, 16, { cols: ['white', 'teal', 'hot'] });
+  },
+  dodge(p) {
+    if (p.dodgeFx) return;
+    p.dodgeFx = true;
+    this.ring(p.x, p.y - 46, 20, 90, { w: 4, life: 12, col: 'white' });
+    this.ghost(p, 'white', 14);
+  },
+  heal(x, y) {
+    this.ring(x, y, 90, 12, { w: 5, life: 20, col: 'green' });
+    this.light(x, y, 180, 'green', 24, 0.5);
+    for (let i = 0; i < 16; i++) this.ember(x + rand(-36, 36), y + rand(-10, 50), rand(-0.6, 0.6), -rand(1, 3.5), { col: pick(['green', 'white']), life: rand(26, 50), rise: 0.08 });
   },
 
   // ---- update -----------------------------------------------------------

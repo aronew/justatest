@@ -106,13 +106,42 @@ const Sfx = (() => {
       noise(0.12, 0.3 * v, 'lowpass', 1400, 200);
     },
 
-    ko() {
-      noise(1.1, 0.7, 'lowpass', 7000, 90, 0.6);
-      noise(0.5, 0.35, 'highpass', 5000, 1200, 0.7);
-      tone('sawtooth', 660, 55, 0.9, 0.22);
-      tone('sawtooth', 664, 52, 0.9, 0.22);
-      tone('sine', 90, 24, 1.1, 0.9);
-      tone('square', 1320, 440, 0.25, 0.08);
+    ko(big = true) {
+      const v = big ? 1 : 0.6;
+      noise(big ? 1.1 : 0.6, 0.7 * v, 'lowpass', 7000, 90, 0.6);
+      noise(0.5 * v, 0.35 * v, 'highpass', 5000, 1200, 0.7);
+      tone('sawtooth', 660, 55, 0.9 * v, 0.22 * v);
+      tone('sawtooth', 664, 52, 0.9 * v, 0.22 * v);
+      tone('sine', 90, 24, 1.1 * v, 0.9 * v);
+      if (big) tone('square', 1320, 440, 0.25, 0.08);
+    },
+
+    // enemy and wave sounds
+    telegraph(type) {
+      if (type === 'brute') { tone('sawtooth', 70, 150, 0.6, 0.2); tone('square', 220, 330, 0.12, 0.08); }
+      else if (type === 'hopper') { tone('square', 990, 1480, 0.09, 0.07); }
+      else { tone('square', 620, 880, 0.1, 0.08); }
+    },
+    slam() {
+      tone('sine', 120, 28, 0.5, 0.9);
+      noise(0.4, 0.5, 'lowpass', 2600, 150, 0.7);
+      tone('sawtooth', 180, 50, 0.14, 0.25);
+    },
+    hurt(kb) {
+      const v = clamp(kb / 12, 0.5, 1.2);
+      noise(0.14, 0.5 * v, 'bandpass', 1400, 300, 0.8);
+      tone('sine', 150, 40, 0.22, 0.7 * v);
+      tone('sawtooth', 420, 140, 0.18, 0.16 * v);
+    },
+    clank() { tone('square', 900, 860, 0.05, 0.09); tone('square', 1350, 1300, 0.07, 0.06); noise(0.03, 0.2, 'highpass', 4000, 3000); },
+    spawn() { tone('sine', 880, 220, 0.16, 0.1); noise(0.1, 0.08, 'bandpass', 1200, 500, 2); },
+    waveStart() { tone('triangle', 330, 330, 0.12, 0.16); tone('triangle', 494, 494, 0.2, 0.16, 0.12); },
+    waveClear() {
+      tone('triangle', 523, 523, 0.14, 0.17); tone('triangle', 659, 659, 0.14, 0.17, 0.11);
+      tone('triangle', 784, 784, 0.14, 0.17, 0.22); tone('triangle', 1047, 1047, 0.4, 0.17, 0.33);
+    },
+    gameOver() {
+      tone('sawtooth', 330, 320, 0.3, 0.14, 0.5); tone('sawtooth', 262, 255, 0.3, 0.14, 0.8); tone('sawtooth', 196, 98, 0.9, 0.16, 1.1);
     },
 
     jump(second) {

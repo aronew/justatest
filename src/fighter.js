@@ -1,28 +1,31 @@
 'use strict';
-// Fighter physics, the player controller and the training dummy.
+// Shared fighter physics and the player controller.
 
 const PHYS = {
   GRAV: 0.62, MAXFALL: 14, FASTFALL: 20,
   RUN_MAX: 7.4, RUN_ACC: 1.2, AIR_MAX: 6.6, AIR_ACC: 0.6,
   JUMP: -14, DJUMP: -12.5,
-  DASH_SPEED: 15.5, DASH_T: 11, DASH_CD: 26,
+  DASH_SPEED: 15.5, DASH_T: 11, DASH_CD: 26, DASH_DODGE: 9,
 };
 // Launch physics for whoever is in hit-stun.
 const LAUNCH = { DRAG_X: 0.978, DRAG_Y: 0.985, GRAV: 0.52, MAXFALL: 17, TUMBLE_KB: 8 };
 
+let nextFighterId = 1;
+
 function makeFighter(x, y, opts) {
   return Object.assign({
+    id: nextFighterId++,
     x, y, px: x, py: y, vx: 0, vy: 0, facing: 1,
-    hw: 22, h: 92,
+    hw: 22, h: 92, weight: 1,
     grounded: false, ground: null, justLanded: false, landSpeed: 0, hitWall: 0,
-    coyote: 0, jumps: 2, dropT: 0, jumpHeld: false, passSoft: false,
-    dashT: 0, dashCd: 0, airDash: true, dashDir: 1,
-    move: null, mf: 0, mphase: '', charge: 0, moveHit: false, diving: false, diveRec: 0, chargeFlashed: false,
+    coyote: 0, jumps: 2, boost: 0, jumped: 0, dropT: 0, jumpHeld: false, passSoft: false,
+    dashT: 0, dashCd: 0, airDash: true, dashDir: 1, dodge: 0,
+    move: null, mf: 0, mphase: '', charge: 0, moveHit: false, hitIds: null, diving: false, diveRec: 0, chargeFlashed: false,
     landLag: 0,
     damage: 0, hitstun: 0, tumble: false, state: 'idle', stateT: 0, idleT: 0,
     rot: 0, rotV: 0, sx: 1, sy: 1, lean: 0,
     flash: 0, invuln: 0, dead: false, respawnT: 0,
-    trail: null, trailOn: false, boost: 1, jumped: 0,
+    trail: null, trailOn: false,
   }, opts);
 }
 
@@ -61,11 +64,60 @@ function moveAndCollide(f) {
   }
 }
 
+// One frame of flight while in hit-stun. Only touches plain numbers on `s`,
+// so the KO predictor can run it on a copy.
+function launchStep(s) {
+  s.hitstun--;
+  s.vx *= LAUNCH.DRAG_X;
+  s.vy = s.vy * LAUNCH.DRAG_Y + LAUNCH.GRAV;
+  if (s.vy > LAUNCH.MAXFALL) s.vy = LAUNCH.MAXFALL;
+}
+
+// One frame of an enemy steering itself back to the stage: around the ledge if it
+// is below the stage, otherwise toward the middle, spending its air jump and then
+// its boost (if it has one) to regain height.
+function recoverStep(s) {
+  let want = 0;
+  if (s.y > STAGE.y + 2) {
+    const edge = s.x < CENTER_X ? STAGE.x0 - 34 : STAGE.x1 + 34;
+    if (Math.abs(edge - s.x) > 6) want = Math.sign(edge - s.x);
+  } else if (s.x < STAGE.x0 + 60) want = 1;
+  else if (s.x > STAGE.x1 - 60) want = -1;
+  s.vx = want ? approach(s.vx, want * s.drift, 0.35) : s.vx * 0.94;
+  s.vy = Math.min(s.vy + 0.55, 13);
+  const offstage = s.x < STAGE.x0 || s.x > STAGE.x1;
+  if (s.vy > 2 && (s.y > STAGE.y + 20 || (offstage && s.y > STAGE.y - 60))) {
+    if (s.jumps > 0) { s.vy = -14.5; s.jumps--; s.jumped = 1; }
+    else if (s.boost > 0) { s.vy = -17; s.boost--; s.jumped = 2; }
+  }
+}
+
+// Frames until this launch carries an enemy past a blast line, or 0 if it survives.
+function predictKO(d) {
+  const s = { x: d.x, y: d.y, vx: d.vx, vy: d.vy, hitstun: d.hitstun, jumps: d.jumps, boost: d.boost, drift: d.drift };
+  for (let i = 1; i <= 320; i++) {
+    const py = s.y;
+    if (s.hitstun > 0) launchStep(s); else recoverStep(s);
+    s.x += s.vx; s.y += s.vy;
+    if (s.x < BLAST.left || s.x > BLAST.right || s.y < BLAST.top || s.y > BLAST.bottom) return i;
+    if (s.vy > 0 && py <= STAGE.y && s.y >= STAGE.y && s.x > STAGE.x0 - 22 && s.x < STAGE.x1 + 22) return 0;
+    if (s.hitstun <= 0) for (const pl of PLATFORMS) if (s.vy > 0 && py <= pl.y && s.y >= pl.y && s.x > pl.x0 && s.x < pl.x1) return 0;
+  }
+  return 0;
+}
+
+function wrapAngle(a) {
+  a = (a + Math.PI) % TAU;
+  if (a < 0) a += TAU;
+  return a - Math.PI;
+}
+
 // ---- player ---------------------------------------------------------------
 
 function startMove(p, name, ax) {
   const m = MOVES[name];
-  p.move = m; p.mf = 0; p.moveHit = false; p.charge = 0; p.diving = false; p.diveRec = 0; p.chargeFlashed = false;
+  p.move = m; p.mf = 0; p.moveHit = false; p.hitIds = new Set();
+  p.charge = 0; p.diving = false; p.diveRec = 0; p.chargeFlashed = false;
   p.mphase = m.chargeable ? 'charge' : 'go';
   p.dashT = 0; p.landLag = 0;
   if (ax) p.facing = ax;
@@ -93,7 +145,7 @@ function doJump(p) {
 function startDash(p, ax) {
   Input.consume('dash');
   p.dashDir = ax || p.facing; p.facing = p.dashDir;
-  p.dashT = PHYS.DASH_T; p.dashCd = PHYS.DASH_CD;
+  p.dashT = PHYS.DASH_T; p.dashCd = PHYS.DASH_CD; p.dodge = PHYS.DASH_DODGE; p.dodgeFx = false;
   if (!p.grounded) p.airDash = false;
   FX.dashStart(p.x, p.y, p.dashDir, p.grounded);
   Sfx.dash();
@@ -161,7 +213,8 @@ function runMove(p, ax) {
     FX.swing(p, m, c);
     Sfx.swoosh(m.power);
   }
-  if (f >= m.startup && f < endActive && !p.moveHit) Game.tryHit(p, m);
+  // Every enemy inside the hitbox is hit once per swing.
+  if (f >= m.startup && f < endActive) Game.tryHit(p, m);
 
   if (p.grounded) p.vx *= 0.82;
   else if (ax) p.vx = approach(p.vx, ax * PHYS.AIR_MAX, PHYS.AIR_ACC * 0.6);
@@ -181,62 +234,97 @@ function runMove(p, ax) {
   return true;
 }
 
+// The player has been hit and is flying or sliding with no control.
+function updatePlayerHitstun(p) {
+  if (p.grounded) { p.hitstun--; p.vx *= 0.86; p.vy = 0; }
+  else launchStep(p);
+  if (p.tumble) {
+    p.rot += p.rotV;
+    if (Math.hypot(p.vx, p.vy) > 11 && Math.random() < 0.6) FX.spark(p.x + rand(-14, 14), p.y - 46 + rand(-30, 30), Math.atan2(-p.vy, -p.vx) + rand(-0.4, 0.4), rand(2, 7), { col: pick(['cyan', 'blue', 'white']), grav: 0.05 });
+  }
+  moveAndCollide(p);
+  if (p.hitWall && p.tumble && Math.abs(p.vx) > 5) {
+    FX.wallBounce(p.x - p.hitWall * p.hw, p.y - 46, p.hitWall, Math.abs(p.vx));
+    Sfx.bounce(Math.abs(p.vx));
+    p.vx = -p.vx * 0.6;
+  }
+  if (p.justLanded) {
+    FX.landDust(p.x, p.y, p.landSpeed);
+    Sfx.land(p.landSpeed);
+    if (p.tumble) {
+      if (p.landSpeed > 11) { p.vy = -p.landSpeed * 0.45; p.vx *= 0.8; p.grounded = false; p.ground = null; p.y -= 0.5; p.rotV *= -0.6; }
+      else { p.hitstun = 0; p.landLag = 8; p.vx *= 0.5; }
+    }
+  }
+  if (p.hitstun <= 0) { p.hitstun = 0; p.tumble = false; p.rot = 0; p.jumps = Math.max(p.jumps, 1); p.airDash = true; }
+  p.lean = lerp(p.lean, p.tumble ? 0 : Math.sign(p.vx) * 0.3 * Math.min(1, Math.abs(p.vx) / 4), 0.35);
+  p.sx = lerp(p.sx, 1, 0.25); p.sy = lerp(p.sy, 1, 0.25);
+}
+
 function updatePlayer(p) {
   p.px = p.x; p.py = p.y;
+  if (p.dead) { if (--p.respawnT <= 0) Game.respawnPlayer(); return; }
   const H = Input.held;
   const ax = (H.right ? 1 : 0) - (H.left ? 1 : 0);
   if (p.dashCd > 0) p.dashCd--;
   if (p.dropT > 0) p.dropT--;
   if (p.flash > 0) p.flash--;
-  if (p.grounded) { p.coyote = 6; p.jumps = 2; p.airDash = true; }
-  else if (p.coyote > 0) p.coyote--;
-  else if (p.jumps > 1) p.jumps = 1;
+  if (p.invuln > 0) p.invuln--;
+  if (p.dodge > 0) p.dodge--;
 
-  let gravity = true;
-  if (p.move) {
-    gravity = runMove(p, ax);
-  } else if (p.dashT > 0) {
-    p.dashT--;
-    p.vx = p.dashDir * PHYS.DASH_SPEED * (p.dashT < 3 ? 0.6 : 1);
-    p.vy = 0; gravity = false;
-    if (p.dashT % 2 === 0) FX.ghost(p, 'red', 9);
-    if (p.dashT === 0) p.vx = p.dashDir * 6.5;
-    tryActions(p, ax);
-  } else if (p.landLag > 0) {
-    p.landLag--;
-    p.vx *= 0.8;
+  if (p.hitstun > 0) {
+    updatePlayerHitstun(p);
   } else {
-    if (ax !== 0) {
-      p.facing = ax;
-      const max = p.grounded ? PHYS.RUN_MAX : PHYS.AIR_MAX, acc = p.grounded ? PHYS.RUN_ACC : PHYS.AIR_ACC;
-      const turning = p.vx * ax < 0;
-      if (Math.abs(p.vx) <= max || turning) p.vx = approach(p.vx, ax * max, acc * (turning ? 1.9 : 1));
-      else p.vx *= 0.94;
+    if (p.grounded) { p.coyote = 6; p.jumps = 2; p.airDash = true; }
+    else if (p.coyote > 0) p.coyote--;
+    else if (p.jumps > 1) p.jumps = 1;
+
+    let gravity = true;
+    if (p.move) {
+      gravity = runMove(p, ax);
+    } else if (p.dashT > 0) {
+      p.dashT--;
+      p.vx = p.dashDir * PHYS.DASH_SPEED * (p.dashT < 3 ? 0.6 : 1);
+      p.vy = 0; gravity = false;
+      if (p.dashT % 2 === 0) FX.ghost(p, 'red', 9);
+      if (p.dashT === 0) p.vx = p.dashDir * 6.5;
+      tryActions(p, ax);
+    } else if (p.landLag > 0) {
+      p.landLag--;
+      p.vx *= 0.8;
     } else {
-      p.vx *= p.grounded ? 0.72 : 0.96;
-      if (Math.abs(p.vx) < 0.05) p.vx = 0;
+      if (ax !== 0) {
+        p.facing = ax;
+        const max = p.grounded ? PHYS.RUN_MAX : PHYS.AIR_MAX, acc = p.grounded ? PHYS.RUN_ACC : PHYS.AIR_ACC;
+        const turning = p.vx * ax < 0;
+        if (Math.abs(p.vx) <= max || turning) p.vx = approach(p.vx, ax * max, acc * (turning ? 1.9 : 1));
+        else p.vx *= 0.94;
+      } else {
+        p.vx *= p.grounded ? 0.72 : 0.96;
+        if (Math.abs(p.vx) < 0.05) p.vx = 0;
+      }
+      tryActions(p, ax);
     }
-    tryActions(p, ax);
+
+    if (!p.grounded && gravity) {
+      p.vy += PHYS.GRAV;
+      if (p.jumpHeld && !H.jump) { if (p.vy < -4) p.vy *= 0.5; p.jumpHeld = false; }
+      if (p.vy >= 0) p.jumpHeld = false;
+      const diveFall = p.move && p.move.name === 'dive';
+      if (H.down && p.vy > 0 && !diveFall) p.vy += 0.7;
+      const cap = H.down ? PHYS.FASTFALL : PHYS.MAXFALL;
+      if (p.vy > cap && !diveFall) p.vy = cap;
+    }
+    if (p.grounded && p.vy > 0) p.vy = 0;
+
+    moveAndCollide(p);
+    if (p.justLanded) landPlayer(p);
+
+    if (p.trailOn) FX.trailPoint(p.trail, p.x, p.y - 46, 26);
+    posePlayer(p, ax);
   }
 
-  if (!p.grounded && gravity) {
-    p.vy += PHYS.GRAV;
-    if (p.jumpHeld && !H.jump) { if (p.vy < -4) p.vy *= 0.5; p.jumpHeld = false; }
-    if (p.vy >= 0) p.jumpHeld = false;
-    const diveFall = p.move && p.move.name === 'dive';
-    if (H.down && p.vy > 0 && !diveFall) p.vy += 0.7;
-    const cap = H.down ? PHYS.FASTFALL : PHYS.MAXFALL;
-    if (p.vy > cap && !diveFall) p.vy = cap;
-  }
-  if (p.grounded && p.vy > 0) p.vy = 0;
-
-  moveAndCollide(p);
-  if (p.justLanded) landPlayer(p);
-
-  if (p.trailOn) FX.trailPoint(p.trail, p.x, p.y - 46, 26);
-  posePlayer(p, ax);
-
-  if (p.x < BLAST.left || p.x > BLAST.right || p.y > BLAST.bottom + 100 || p.y < BLAST.top - 300) Game.respawnPlayer();
+  if (p.x < BLAST.left || p.x > BLAST.right || p.y > BLAST.bottom || p.y < BLAST.top - 200) Game.koPlayer();
 }
 
 function landPlayer(p) {
@@ -304,162 +392,4 @@ function posePlayer(p, ax) {
   p.lean = lerp(p.lean, lean, 0.45);
   p.sx = lerp(p.sx, tsx, 0.25);
   p.sy = lerp(p.sy, tsy, 0.25);
-}
-
-// ---- training dummy -------------------------------------------------------
-
-// One frame of airborne physics for the dummy. Shared with the KO predictor,
-// so it only touches plain numbers on `s`.
-function dummyAirStep(s) {
-  if (s.hitstun > 0) {
-    s.hitstun--;
-    s.vx *= LAUNCH.DRAG_X;
-    s.vy = s.vy * LAUNCH.DRAG_Y + LAUNCH.GRAV;
-    if (s.vy > LAUNCH.MAXFALL) s.vy = LAUNCH.MAXFALL;
-  } else {
-    // Recovery: steer around the ledge if below the stage, otherwise drift toward the
-    // middle, spending the air jump and then one stronger boost to regain height.
-    let want = 0;
-    if (s.y > STAGE.y + 2) {
-      const edge = s.x < CENTER_X ? STAGE.x0 - 34 : STAGE.x1 + 34;
-      if (Math.abs(edge - s.x) > 6) want = Math.sign(edge - s.x);
-    } else if (s.x < STAGE.x0 + 60) want = 1;
-    else if (s.x > STAGE.x1 - 60) want = -1;
-    s.vx = want ? approach(s.vx, want * 5.5, 0.35) : s.vx * 0.94;
-    s.vy = Math.min(s.vy + 0.55, 13);
-    const offstage = s.x < STAGE.x0 || s.x > STAGE.x1;
-    if (s.vy > 2 && (s.y > STAGE.y + 20 || (offstage && s.y > STAGE.y - 60))) {
-      if (s.jumps > 0) { s.vy = -14.5; s.jumps--; s.jumped = 1; }
-      else if (s.boost > 0) { s.vy = -17; s.boost--; s.jumped = 2; }
-    }
-  }
-}
-
-// Frames until this launch carries the dummy past a blast line, or 0 if it survives.
-function predictKO(d) {
-  const s = { x: d.x, y: d.y, vx: d.vx, vy: d.vy, hitstun: d.hitstun, jumps: d.jumps, boost: d.boost };
-  for (let i = 1; i <= 320; i++) {
-    const py = s.y;
-    dummyAirStep(s);
-    s.x += s.vx; s.y += s.vy;
-    if (s.x < BLAST.left || s.x > BLAST.right || s.y < BLAST.top || s.y > BLAST.bottom) return i;
-    if (s.vy > 0 && py <= STAGE.y && s.y >= STAGE.y && s.x > STAGE.x0 - 22 && s.x < STAGE.x1 + 22) return 0;
-    if (s.hitstun <= 0) for (const pl of PLATFORMS) if (s.vy > 0 && py <= pl.y && s.y >= pl.y && s.x > pl.x0 && s.x < pl.x1) return 0;
-  }
-  return 0;
-}
-
-function updateDummy(d, p) {
-  d.px = d.x; d.py = d.y;
-  if (d.dead) {
-    if (--d.respawnT <= 0) Game.respawnDummy();
-    return;
-  }
-  if (d.flash > 0) d.flash--;
-  if (d.invuln > 0) d.invuln--;
-  if (d.dropT > 0) d.dropT--;
-  d.trailOn = false;
-
-  if (d.hitstun > 0) {
-    const speed = Math.hypot(d.vx, d.vy);
-    if (d.grounded) {
-      d.hitstun--;
-      d.vx *= 0.86; d.vy = 0;
-    } else {
-      dummyAirStep(d);
-    }
-    d.passSoft = d.tumble && speed > 10;
-    if (d.tumble) {
-      d.rot += d.rotV;
-      if (speed > 11) {
-        d.trailOn = true;
-        FX.trailPoint(d.trail, d.x, d.y - 46, clamp(speed * 1.5, 14, 44));
-        if (Math.random() < 0.8) FX.spark(d.x + rand(-16, 16), d.y - 46 + rand(-30, 30), Math.atan2(-d.vy, -d.vx) + rand(-0.4, 0.4), rand(2, speed * 0.5), { col: pick(FIRE), grav: 0.05, life: rand(10, 22) });
-        if (Math.random() < 0.5) FX.ember(d.x + rand(-14, 14), d.y - 46 + rand(-30, 30), -d.vx * 0.1, -d.vy * 0.1, { life: rand(20, 45) });
-      }
-    }
-    moveAndCollide(d);
-    if (d.hitWall && d.tumble && Math.abs(d.vx) > 5) {
-      FX.wallBounce(d.x - d.hitWall * d.hw, d.y - 46, d.hitWall, Math.abs(d.vx));
-      Sfx.bounce(Math.abs(d.vx));
-      d.vx = -d.vx * 0.7;
-    }
-    if (d.justLanded) {
-      if (d.tumble && d.landSpeed > 8.5) {
-        FX.groundBounce(d.x, d.y, d.landSpeed);
-        Sfx.bounce(d.landSpeed);
-        d.vy = -d.landSpeed * 0.62; d.vx *= 0.82;
-        d.grounded = false; d.ground = null; d.y -= 0.5;
-        d.hitstun = Math.max(d.hitstun, 16);
-        d.rotV *= -0.7;
-      } else if (d.tumble) {
-        d.state = 'down'; d.stateT = 22; d.hitstun = 0; d.tumble = false; d.vx *= 0.5;
-        FX.landDust(d.x, d.y, 8);
-        Sfx.land(8);
-      } else {
-        FX.landDust(d.x, d.y, d.landSpeed);
-      }
-    }
-    if (d.hitstun <= 0 && d.state === 'hit') {
-      d.state = d.grounded ? 'idle' : 'air';
-      d.tumble = false; d.passSoft = false; d.idleT = 0;
-    }
-  } else {
-    d.passSoft = false;
-    if (!d.grounded && d.state !== 'air') d.state = 'air';
-    switch (d.state) {
-      case 'down': {
-        d.vx *= 0.8;
-        const w = wrapAngle(d.rot);
-        d.rot = lerp(w, (w >= 0 ? 1 : -1) * Math.PI / 2, 0.4);
-        if (--d.stateT <= 0) { d.state = 'getup'; d.stateT = 12; }
-        break;
-      }
-      case 'getup':
-        d.vx *= 0.8;
-        d.rot = lerp(d.rot, 0, 0.35);
-        if (--d.stateT <= 0) { d.state = 'idle'; d.rot = 0; d.idleT = 0; }
-        break;
-      case 'air': {
-        d.jumped = 0;
-        dummyAirStep(d);
-        if (d.jumped) {
-          FX.jumpDust(d.x, d.y, true); Sfx.jump(true); d.sx = 0.8; d.sy = 1.22;
-          if (d.jumped === 2) { FX.ring(d.x, d.y - 46, 10, 80, { col: 'blue', w: 6, life: 14 }); FX.light(d.x, d.y - 46, 150, 'blue', 14, 0.5); }
-        }
-        d.rot = lerp(wrapAngle(d.rot), 0, 0.2);
-        break;
-      }
-      default: {
-        d.rot = 0;
-        d.idleT++;
-        d.facing = p.x >= d.x ? 1 : -1;
-        // Wander back to the middle if left alone near an edge.
-        const off = CENTER_X - d.x;
-        if (d.idleT > 70 && Math.abs(off) > 230) { d.vx = approach(d.vx, Math.sign(off) * 2.6, 0.3); d.facing = Math.sign(off); }
-        else d.vx *= 0.75;
-        if (d.ground && d.ground.soft && d.idleT > 110) { d.dropT = 14; d.grounded = false; }
-      }
-    }
-    moveAndCollide(d);
-    if (d.justLanded) {
-      d.state = 'idle'; d.idleT = 0; d.jumps = 1; d.boost = 1;
-      const s = clamp(d.landSpeed / 20, 0.1, 0.4); d.sx = 1 + s; d.sy = 1 - s;
-      FX.landDust(d.x, d.y, d.landSpeed);
-      Sfx.land(d.landSpeed);
-    }
-  }
-
-  // cosmetic
-  const lean = d.state === 'hit' && !d.tumble ? Math.sign(d.vx) * 0.3 * Math.min(1, Math.abs(d.vx) / 4) : (d.state === 'idle' ? d.vx * 0.03 : 0);
-  d.lean = lerp(d.lean, lean, 0.35);
-  d.sx = lerp(d.sx, 1, 0.2); d.sy = lerp(d.sy, 1, 0.2);
-
-  if (d.x < BLAST.left || d.x > BLAST.right || d.y < BLAST.top || d.y > BLAST.bottom) Game.koDummy();
-}
-
-function wrapAngle(a) {
-  a = (a + Math.PI) % TAU;
-  if (a < 0) a += TAU;
-  return a - Math.PI;
 }
