@@ -1,7 +1,7 @@
 'use strict';
 // The tower: a generated world of tile rooms (src/world-data.js, built by tools/build-world.js
 // with the gothic-action-metroidvania-kit). This file runs a room: doors and locks, enemy
-// spawners, arena gates, bosses, shrines, charms, hazards, and the rule that replaces the
+// spawners, guarded vaults, bosses, shrines, charms, hazards, and the rule that replaces the
 // blast lines of the dojo: a launched fighter dies when it hits a surface hard enough.
 
 const SPLAT = { MIN: 7, KILL: 11.5, FLOOR: 6.5, PLAYER: 10.5 };
@@ -13,7 +13,7 @@ const RELICS = {
   skystep: { name: 'SKY STEP', text: 'A THIRD JUMP. EMBER SEALS NOW BREAK UNDER YOUR BLOWS', col: 'orange' },
   stormcall: { name: 'STORMCALL', text: 'A FULL-CHARGE SMASH THROWS A SHOCKWAVE. STORM SEALS BREAK', col: 'cyan' },
 };
-const SAVE_KEY = 'hitlab.tower.v1';
+const SAVE_KEY = 'hitlab.tower.v2';
 
 const Tower = {
   s: null, room: null, rt: null, region: 0,
@@ -88,7 +88,7 @@ const Tower = {
     G.wave.state = 'tower'; G.wave.tokens = REGIONS[room.region].tokens; G.wave.cdMul = REGIONS[room.region].cdMul;
 
     Tiles.load(room.rows);
-    const rt = this.rt = { t: 0, gateOn: false, gateCells: [], spawners: [], props: [], pickups: [], lamps: [], altar: null, arena: null, boss: null, rested: false, cleared: !!s.dead[id], hadMobs: false, spots: [] };
+    const rt = this.rt = { t: 0, gateOn: false, gateCells: [], spawners: [], props: [], pickups: [], lamps: [], altar: null, boss: null, rested: false, cleared: !!s.dead[id], hadMobs: false };
     for (const d of room.doors) {
       if (!d.cells) d.cells = this.plug(d);
       d.locked = !!d.lock && !s.open[this.edge(id, d.to)];
@@ -108,17 +108,8 @@ const Tower = {
     p.px = p.x; p.py = p.y;
     this.safe = { x: p.x, y: p.y }; this.safeT = 0;
 
-    // standable cells, for arena spawns
-    for (let y = 2; y < Tiles.h; y++) for (let x = 2; x < Tiles.w - 2; x++) {
-      const t = Tiles.at(x, y);
-      if ((t === T.SOLID || t === T.ONEWAY) && Tiles.top(x, y - 1) === null && Tiles.at(x, y - 1) !== T.ONEWAY && Tiles.top(x, y - 2) === null && Tiles.top(x, y - 3) === null) rt.spots.push([(x + 0.5) * TILE, y * TILE]);
-    }
-
     // residents
-    if (room.type === 'arena') {
-      if (!s.arenas[id]) rt.arena = { state: 'wait', wave: 0, t: 0 };
-      else if (!s.taken['a' + id]) this.placeAltar('charms', 'a' + id);
-    } else if (room.type === 'boss') {
+    if (room.type === 'boss') {
       if (!s.bosses[id]) rt.boss = { state: 'wait', t: 0, e: null, type: REGIONS[room.region].boss };
       else if (!s.taken['b' + id]) this.placeAltar('relic', 'b' + id);
     } else {
@@ -130,6 +121,8 @@ const Tower = {
         });
       }
       if (room.type === 'reward' && !s.taken['r' + id]) this.placeAltar('charm', 'r' + id);
+      // a vault's charms are offered once its garrison has been beaten, and stay until taken
+      if (room.type === 'vault' && s.arenas[id] && !s.taken['a' + id]) this.placeAltar('charms', 'a' + id);
     }
     for (const pr of room.props) {
       const x = (pr.x + 0.5) * TILE, y = Tiles.groundBelow(x, pr.y * TILE - 40, 240);
@@ -186,20 +179,6 @@ const Tower = {
     e.pack = s.pack || 99; e.aggro = true; e.home = s.x;
     if (def.boss) { e.cd = 70; e.invuln = 30; }
     return e;
-  },
-  spawnWave(types) {
-    const p = G.player, spots = this.rt.spots;
-    // drop them near the fight: around the player's height first, anywhere only as a last resort
-    const far = sp => Math.hypot(sp[0] - p.x, sp[1] - p.y) >= 3.5 * TILE;
-    let near = spots.filter(sp => far(sp) && Math.abs(sp[0] - p.x) < 11 * TILE && Math.abs(sp[1] - p.y) < 2.6 * TILE);
-    if (near.length < 4) near = spots.filter(sp => far(sp) && Math.abs(sp[0] - p.x) < 12 * TILE && Math.abs(sp[1] - p.y) < 5.5 * TILE);
-    if (near.length < 4) near = spots;
-    types.forEach((type, i) => {
-      let sp = pick(near);
-      for (let k = 0; k < 14 && (!far(sp) || G.wave.pending.some(q => Math.abs(q.x - sp[0]) < 60 && Math.abs(q.y - sp[1]) < 60)); k++) sp = pick(near);
-      G.wave.pending.push({ type, x: sp[0], y: sp[1], t: 40 + i * 9, pack: 50 });
-    });
-    Sfx.waveStart();
   },
   alive() { return G.enemies.length + G.wave.pending.length + (this.rt ? this.rt.spawners.filter(s => s.armed).reduce((n, s) => n + s.sp.types.length, 0) : 0); },
 
@@ -450,7 +429,7 @@ const Tower = {
     }
   },
 
-  // ---- gates, arenas, bosses ---------------------------------------------------
+  // ---- gates, vaults, bosses ---------------------------------------------------
   closeGates() {
     const rt = this.rt, p = G.player;
     rt.gateOn = true; rt.gateCells = [];
@@ -476,34 +455,6 @@ const Tower = {
   placeAltar(kind, key) {
     const a = this.room.altar;
     this.rt.altar = { kind, key, x: (a[0] + 0.5) * TILE, y: a[1] * TILE, t: 0 };
-  },
-  updateArena(p) {
-    const rt = this.rt, a = rt.arena, room = this.room, s = this.s;
-    if (a.state === 'wait') {
-      if (!p.dead && p.grounded && rt.t > 20 && p.x > 4.5 * TILE && p.x < Tiles.pw - 4.5 * TILE) {
-        this.closeGates();
-        a.state = 'intro'; a.t = 55;
-        Game.setBanner('SEALED IN', `${room.waves.length} WAVES`, 110);
-      }
-    } else if (a.state === 'intro') {
-      if (--a.t <= 0) { a.state = 'fight'; a.wave = 0; this.spawnWave(room.waves[0]); }
-    } else if (a.state === 'fight') {
-      if (G.enemies.length === 0 && G.wave.pending.length === 0) {
-        if (++a.wave < room.waves.length) { this.spawnWave(room.waves[a.wave]); Game.setBanner(`WAVE ${a.wave + 1}`, '', 70); }
-        else {
-          a.state = 'done'; a.t = 40;
-          s.arenas[room.id] = 1; s.dead[room.id] = 1;
-          const before = p.damage;
-          this.heal(30);
-          Game.setBanner('ARENA CLEARED', before > 0 ? `RECOVERED ${Math.round(Math.min(30, before))}%   A CHARM AWAITS` : 'A CHARM AWAITS', 150);
-          Sfx.waveClear();
-        }
-      }
-    } else if (a.state === 'done' && a.t > 0 && --a.t === 0) {
-      this.openGates();
-      this.placeAltar('charms', 'a' + room.id);
-      this.save();
-    }
   },
   updateBoss(p) {
     const rt = this.rt, b = rt.boss, room = this.room, s = this.s;
@@ -580,7 +531,6 @@ const Tower = {
     if (this.hintT > 0) this.hintT--;
     Charm.tick(p);
     this.updateShots(p);
-    if (rt.arena) this.updateArena(p);
     if (rt.boss) this.updateBoss(p);
 
     for (const sp of rt.spawners) {
@@ -588,7 +538,19 @@ const Tower = {
       const x = (sp.sp.x + 0.5) * TILE, y = sp.sp.y * TILE;
       if (Math.abs(p.x - x) < 5.5 * TILE && Math.abs(p.y - y) < 3.5 * TILE && Math.abs(p.x - x) > 2 * TILE) { sp.armed = false; this.spawnPack(sp.sp, sp.k, true); Sfx.alert(); }
     }
-    if (!rt.cleared && rt.hadMobs && this.alive() === 0) { rt.cleared = true; s.dead[room.id] = 1; this.save(); }
+    if (!rt.cleared && rt.hadMobs && this.alive() === 0) {
+      rt.cleared = true; s.dead[room.id] = 1;
+      if (room.type === 'vault' && !s.arenas[room.id]) {
+        s.arenas[room.id] = 1;
+        const before = p.damage;
+        this.heal(25);
+        this.placeAltar('charms', 'a' + room.id);
+        Game.setBanner('VAULT CLEARED', before > 0 ? `RECOVERED ${Math.round(Math.min(25, before))}%   A CHARM AWAITS` : 'A CHARM AWAITS', 150);
+        FX.pickup(rt.altar.x, rt.altar.y - 60, 'yellow', 1);
+        Sfx.waveClear();
+      }
+      this.save();
+    }
 
     const near = (x, y, r = 64) => !p.dead && p.grounded && Math.abs(p.x - x) < r && Math.abs(p.y - y) < 90;
     if (room.shrine) {
@@ -624,6 +586,9 @@ const Tower = {
         }
       }
     }
+    // first lessons: the wall kick and the spell
+    if (p.sliding && (s.kicks || 0) < 3) this.hold('JUMP  TO KICK OFF THE WALL.  TWO WALLS CLOSE TOGETHER CAN BE CLIMBED');
+    else if (!s.casts && !p.dead && p.mana >= SPELL.cost && G.enemies.some(e => e.aggro && Math.abs(e.x - p.x) < 520 && Math.abs(e.y - p.y) < 200)) this.hold(Input.usedTouch ? 'RIFT  CUTS EVERYTHING IN FRONT OF YOU' : 'U  CASTS THE RIFT.  IT CUTS EVERYTHING IN FRONT OF YOU');
     // prompts beside locked doors and on floor doors
     if (!p.dead && !rt.gateOn) for (const d of room.doors) {
       if (d.locked && d.lock !== 'secret') {

@@ -3,9 +3,9 @@
 // few frames so an input made slightly early (or during hit-stop) still comes out.
 
 const Input = (() => {
-  const ACTIONS = ['left', 'right', 'down', 'jump', 'atk', 'launch', 'smash', 'dash'];
+  const ACTIONS = ['left', 'right', 'down', 'jump', 'atk', 'launch', 'smash', 'dash', 'spell'];
   const held = {};
-  const buf = { jump: 0, atk: 0, launch: 0, smash: 0, dash: 0, down: 0 };
+  const buf = { jump: 0, atk: 0, launch: 0, smash: 0, dash: 0, down: 0, spell: 0 };
   const src = { key: {}, pad: {}, touch: {} };
   const BUFFER_FRAMES = 8;
   for (const a of ACTIONS) held[a] = false;
@@ -19,6 +19,7 @@ const Input = (() => {
     KeyK: 'launch', KeyX: 'launch',
     KeyL: 'smash', KeyC: 'smash',
     ShiftLeft: 'dash', ShiftRight: 'dash', KeyI: 'dash',
+    KeyU: 'spell', KeyV: 'spell', KeyF: 'spell',
   };
 
   let onSystem = () => {};
@@ -67,7 +68,8 @@ const Input = (() => {
     set('pad', 'atk', b(2));
     set('pad', 'launch', b(3));
     set('pad', 'smash', b(1));
-    set('pad', 'dash', b(4) || b(5) || b(6) || b(7));
+    set('pad', 'dash', b(5) || b(7));
+    set('pad', 'spell', b(4) || b(6));
   }
 
   function bindTouch(root) {

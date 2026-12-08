@@ -42,6 +42,8 @@
   #touch .atk { right: max(14px, env(safe-area-inset-right)); bottom: 52px; background: rgba(255, 80, 60, 0.22); }
   #touch .launch { right: calc(max(14px, env(safe-area-inset-right)) + 60px); bottom: 96px; background: rgba(255, 150, 50, 0.22); }
   #touch .smash { right: max(14px, env(safe-area-inset-right)); bottom: 130px; background: rgba(255, 40, 40, 0.34); }
+  #touch .spell { right: calc(max(14px, env(safe-area-inset-right)) + 124px); bottom: 140px; width: 54px; height: 54px; opacity: 0.45; }
+  #touch .spell.ready { opacity: 1; background: rgba(80, 225, 255, 0.3); border-color: #50e1ff; box-shadow: 0 0 18px rgba(80, 225, 255, 0.7); }
   #touch .dash { right: calc(max(14px, env(safe-area-inset-right)) + 144px); bottom: 62px; width: 54px; height: 54px; }
   #touch .sys { top: max(10px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); width: auto; height: 34px;
     border-radius: 17px; padding: 0 14px; font-size: 12px; }
@@ -66,6 +68,7 @@
     <button class="atk" data-act="atk">JAB</button>
     <button class="launch" data-act="launch">LAUNCH</button>
     <button class="smash" data-act="smash">SMASH</button>
+    <button class="spell" id="spellbtn" data-act="spell">RIFT</button>
     <button class="sys" data-sys="KeyT">MODE</button>
     <button class="sys sys2" data-sys="KeyR">RESTART</button>
     <button class="sys sys3" data-sys="KeyP">PAUSE</button>
@@ -74,13 +77,13 @@
     <h1>HIT LAB</h1>
     <p>Climb the tower. Every hit raises an enemy's damage, and the higher it gets the further they fly. Throw them into walls, ceilings, spikes and each other.</p>
     <table class="keys">
-      <tr><td>A / D</td><td>move</td><td>W / Space</td><td>jump (twice)</td></tr>
+      <tr><td>A / D</td><td>move</td><td>W / Space</td><td>jump twice, and kick off walls</td></tr>
       <tr><td>J</td><td>jab, three times for a string</td><td>Shift</td><td>dash, dodges attacks</td></tr>
       <tr><td>K</td><td>launcher</td><td>L</td><td>smash, hold to charge</td></tr>
-      <tr><td>in the air</td><td>J spin, K up kick, L dive</td><td>T</td><td>switch mode</td></tr>
+      <tr><td>U</td><td>rift spell, once the blue bar is half full</td><td>in the air</td><td>J spin, K up kick, L dive</td></tr>
     </table>
-    <p class="keys">Arrow keys with Z / X / C work too, and so does a gamepad.</p>
-    <p class="touchnote">Use the on-screen buttons. In the air, JAB spins, LAUNCH kicks upward and SMASH dives. DASH dodges attacks.</p>
+    <p class="keys">Arrow keys with Z / X / C / V work too, and so does a gamepad. T switches mode.</p>
+    <p class="touchnote">Use the on-screen buttons. In the air, JAB spins, LAUNCH kicks upward and SMASH dives. DASH dodges attacks. Jump against a wall to kick off it. RIFT is a spell: it lights up when the blue bar is half full.</p>
     <div class="row">
       <button class="go" type="button" data-start="tower" id="climb">CLIMB</button>
       <button class="go alt" type="button" data-start="new" id="newclimb" hidden>NEW CLIMB</button>

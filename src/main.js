@@ -3,7 +3,7 @@
 
 const G = {
   mode: 'waves',                       // 'tower', 'waves' or 'training'
-  player: null, enemies: [], shots: [],
+  player: null, enemies: [], shots: [], orbs: [],
   choice: null,                        // charm pick in progress: { opts, sel, t, key }
   callout: { text: '', t: 0 },
   frame: 0, hitstop: 0, afterStop: [], holdFx: null,
@@ -46,7 +46,8 @@ const Game = {
     G.kos = 0; G.koT = 0; G.multi.n = 0; G.multi.t = 0; G.over = null;
     Object.assign(G.combo, { count: 0, dmg: 0, idle: 0, timer: 0, show: 0, pop: 0, best: 0, bestDmg: 0 });
     Object.assign(G.wave, { n: 0, queue: [], pending: [], spawnCd: 0, state: 'intro', t: 70, maxAlive: 3, tokens: 1, cdMul: 1 });
-    G.banner.t = 0; G.callout.t = 0; G.choice = null; G.shots.length = 0;
+    G.banner.t = 0; G.callout.t = 0; G.choice = null; G.shots.length = 0; G.orbs.length = 0;
+    p.mana = mode === 'training' ? SPELL.max : mode === 'tower' ? SPELL.cost : 0; p.manaPop = 0; p.rift = null; FX.dim = 0; FX.dimHold = 0;
     if (mode === 'training') {
       G.wave.state = 'training';
       this.addEnemy('dummy', CENTER_X + 110, STAGE.y, true);
@@ -222,7 +223,7 @@ const Game = {
     const tower = G.mode === 'tower';
     if (tower) alertEnemy(e, true);
     // A shield stops light hits from the front until its owner is committed or reeling.
-    if (e.T.shield && m.power <= 1 && dir === -e.facing && e.hitstun <= 0 && e.state === 'idle' && !e.stunned && e.ai !== 'recover' && e.frozen <= 0) {
+    if (e.T.shield && m.power <= 1 && !m.spell && dir === -e.facing && e.hitstun <= 0 && e.state === 'idle' && !e.stunned && e.ai !== 'recover' && e.frozen <= 0) {
       e.flash = 4;
       FX.armorHit(hx, hy, dir);
       Sfx.clank();
@@ -236,10 +237,11 @@ const Game = {
     const count = this.bumpCombo(dmg);
     G.hud.dmgPop = 1;
     if (tower) Charm.onHitEnemy(p, e);
+    if (!m.spell) gainMana(p, SPELL.gain[m.power] * (1 + 0.5 * c));
     if (e.T.boss) { this.hitBoss(p, e, m, c, dir, hx, hy, count); return; }
 
     // Armoured enemies shrug off light hits until they are worn down or already reeling.
-    if (e.T.armor && e.damage < e.T.armor && m.power <= 1 && e.hitstun <= 0 && e.state === 'idle') {
+    if (e.T.armor && e.damage < e.T.armor && m.power <= 1 && !m.spell && e.hitstun <= 0 && e.state === 'idle') {
       e.flash = 4;
       FX.armorHit(hx, hy, dir);
       Sfx.clank();
@@ -362,6 +364,7 @@ const Game = {
   hitPlayer(e, A, dir, hx, hy) {
     const p = G.player;
     if (p.dead || p.invuln > 0) return false;
+    if (p.move && p.move.spell) return false;          // nothing interrupts a cast
     if (p.dodge > 0) { FX.dodge(p); Charm.onDodge(); return false; }
     if (Charm.block(p, e)) return false;
     p.damage += A.dmg * Charm.taken();
@@ -397,6 +400,7 @@ const Game = {
     FX.koBlast(x, y, ang, last ? 1 : 0.6);
     Sfx.ko(last);
     e.dead = true;
+    if (!e.T.passive || G.mode === 'training') G.orbs.push({ x: clamp(x, e.x - 200, e.x + 200), y: y - 30, vx: rand(-4, 4), vy: rand(-7, -3), t: 0 });
     G.kos++; G.koT = 80;
     G.multi.n = G.multi.t > 0 ? G.multi.n + 1 : 1;
     G.multi.t = 75;
@@ -466,7 +470,7 @@ const Game = {
     c.lx = H.left; c.rx = H.right;
     const go = B.atk > 0 || B.jump > 0;
     Input.tickBuffers();
-    for (const k of ['atk', 'jump', 'launch', 'smash', 'dash', 'down']) Input.consume(k);
+    for (const k of ['atk', 'jump', 'launch', 'smash', 'dash', 'down', 'spell']) Input.consume(k);
     if (go && c.t > 24) Tower.takeCharm(c.opts[c.sel]);
   },
 
@@ -501,6 +505,7 @@ const Game = {
     }
     this.updateWave();
     if (G.mode === 'tower') Tower.update();
+    this.updateOrbs(p);
 
     const cb = G.combo;
     let anyStunned = false;
@@ -513,6 +518,24 @@ const Game = {
     if (G.banner.t > 0) G.banner.t--;
     if (G.callout.t > 0) G.callout.t--;
     if (G.lastBox && --G.lastBox.t <= 0) G.lastBox = null;
+  },
+
+  // A fallen enemy leaves a mote of mana that hangs for a moment, then flies to the player.
+  updateOrbs(p) {
+    if (p.manaPop > 0) p.manaPop = Math.max(0, p.manaPop - 0.04);
+    if (G.mode === 'training' && !(p.move && p.move.spell) && p.mana < SPELL.max) p.mana = Math.min(SPELL.max, p.mana + 0.3);
+    for (let i = G.orbs.length - 1; i >= 0; i--) {
+      const o = G.orbs[i];
+      o.t++;
+      if (o.t < 20 || p.dead) { o.vx *= 0.9; o.vy *= 0.9; }
+      else {
+        const dx = p.x - o.x, dy = p.y - 50 - o.y, d = Math.hypot(dx, dy) || 1, sp = Math.min(34, 6 + (o.t - 20) * 1.4);
+        o.vx = lerp(o.vx, dx / d * sp, 0.3); o.vy = lerp(o.vy, dy / d * sp, 0.3);
+        if (d < 34) { G.orbs.splice(i, 1); gainMana(p, SPELL.orb); FX.manaGet(p.x, p.y - 50); Sfx.mana(); continue; }
+      }
+      o.x += o.vx; o.y += o.vy;
+      if (o.t > 600) G.orbs.splice(i, 1);
+    }
   },
 
   updateCamera(dt) {

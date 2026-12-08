@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Proves the built world can be played: loads the game in a headless browser and, for every
 // room, runs a movement search with the real player physics (walks, jumps, double jumps, dashes,
-// drops) from each door. Every other door, the door you came in by, and the room's shrine,
+// drops, wall kicks) from each door. Every other door, the door you came in by, and the room's shrine,
 // waystone, altar and boss spot must be reachable. All locks are treated as open.
 //
 //   node tools/check-world.js            every room
@@ -30,13 +30,14 @@ const ids = process.argv.slice(2).map(Number);
     const scripts = [];
     for (const dir of [-1, 1]) { scripts.push({ dir, until: 9 }); scripts.push({ dir, until: 60 }); scripts.push({ dir, dash: 0, until: 30 }); }
     scripts.push({ dir: 0, down: true });
-    for (const j of JUMPS) for (const dm of ['L', 'R', '0', 'lateL', 'lateR', 'earlyL', 'earlyR']) {
+    for (const j of JUMPS) for (const dm of ['L', 'R', '0', 'lateL', 'lateR', 'earlyL', 'earlyR', 'midL', 'midR', 'longL', 'longR']) {
       if (!j.length) continue;
       const dir = dm.endsWith('L') ? -1 : dm.endsWith('R') ? 1 : 0;
-      const from = dm.startsWith('late') ? 16 : 0, until = dm.startsWith('early') ? 14 : 999;
+      const from = dm.startsWith('late') ? 16 : 0, until = dm.startsWith('early') ? 14 : dm.startsWith('mid') ? 26 : dm.startsWith('long') ? 40 : 999;
       scripts.push({ dir, from, until, jumps: j });
       if (dir && !dm.startsWith('early')) { scripts.push({ dir, from, until, jumps: j, dash: j[j.length - 1] + 20 }); }
     }
+    for (const dir of [-1, 1]) for (const dj of [false, true]) scripts.push({ dir, kick: true, dj });      // climb by wall kicks
     const key = () => Math.floor(p.x / 32) + ',' + Math.round(p.y / 8);
     const place = n => {
       if (p.move) endMove(p);
@@ -48,12 +49,12 @@ const ids = process.argv.slice(2).map(Number);
     window.searchRoom = id => {
       const room = WORLD.rooms[id], t0 = performance.now();
       Tw.room = null; Tw.enter(id, { x: 100, y: 100 });
-      Tw.rt.altar = null; Tw.rt.arena = null; Tw.rt.boss = null; Tw.rt.spawners = [];
+      Tw.rt.altar = null; Tw.rt.boss = null; Tw.rt.spawners = [];
       const nodes = new Map(), edges = new Map(), exits = new Map(), queue = [];
       const add = () => { const k = key(); if (!nodes.has(k)) { nodes.set(k, { x: p.x, y: p.y }); queue.push(k); } return k; };
       const starts = {};
       for (const d of room.doors) {
-        Tw.enter(id, { door: d, vx: 0, vy: 0 }); Tw.rt.altar = null; Tw.rt.arena = null; Tw.rt.boss = null; Tw.rt.spawners = [];
+        Tw.enter(id, { door: d, vx: 0, vy: 0 }); Tw.rt.altar = null; Tw.rt.boss = null; Tw.rt.spawners = [];
         Input.clearAll(); exitDoor = null;
         for (let i = 0; i < 90 && !(p.grounded && i > 5); i++) Game.step();
         starts[d.side + d.to] = add();
@@ -67,12 +68,20 @@ const ids = process.argv.slice(2).map(Number);
           if (!p.grounded) break;
           if (sc.down && !(p.ground && p.ground.soft)) continue;
           trials++; FX.reset();
-          let still = 0;
-          for (let f = 0; f < 170; f++) {
-            const dirOn = f >= (sc.from || 0) && f < (sc.until === undefined ? 999 : sc.until);
-            Input.set('key', 'left', dirOn && sc.dir < 0); Input.set('key', 'right', dirOn && sc.dir > 0);
+          let still = 0, kd = sc.dir, kj = false;
+          for (let f = 0; f < (sc.kick ? 260 : 170); f++) {
+            const dirOn = sc.kick || (f >= (sc.from || 0) && f < (sc.until === undefined ? 999 : sc.until));
             let jh = !!sc.jumps && sc.jumps.some(jf => f >= jf && f < jf + 18);
             if (sc.jumps && sc.jumps.includes(f + 1)) jh = false;                // release before the next press
+            if (sc.kick) {
+              // jump toward a wall, then kick off every wall touched, steering at the far side each time
+              const touch = !p.grounded && p.wallT > 0 && p.wallLock <= 0 && f > 8;
+              const want = f === 0 || (sc.dj && f === 16) || touch;
+              if (touch && !kj) kd = -p.wallDir;
+              jh = want && !kj; kj = jh || (kj && !want && p.vy < 0);
+              if (!jh && kj) jh = true;
+            }
+            Input.set('key', 'left', dirOn && (sc.kick ? kd : sc.dir) < 0); Input.set('key', 'right', dirOn && (sc.kick ? kd : sc.dir) > 0);
             Input.set('key', 'jump', jh);
             Input.set('key', 'dash', sc.dash !== undefined && f >= sc.dash && f < sc.dash + 2);
             Input.set('key', 'down', !!sc.down && f < 3);

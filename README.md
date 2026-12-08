@@ -7,8 +7,9 @@ floor, a bed of spikes or another enemy.
 
 Three modes share the same combat:
 
-- **Tower**: the main game. 32 rooms in two regions, with locked doors, sealed
-  arenas, shrines, charms, two bosses and two relics. Progress is saved in the browser.
+- **Tower**: the main game. 32 rooms in two regions, an undercroft that runs along
+  the ground and a belfry that climbs above it, with locked doors, guarded vaults,
+  shrines, charms, two bosses and two relics. Progress is saved in the browser.
 - **Arena**: the original endless waves on a floating stage, three stocks.
 - **Dojo**: a training dummy, damage presets and hitbox display.
 
@@ -21,8 +22,9 @@ Open `index.html` in a browser. There is no build step and no dependencies.
 | Action | Keyboard | Gamepad |
 |---|---|---|
 | Move | A / D or arrow keys | Left stick / d-pad |
-| Jump, double jump | W, Up or Space | A |
-| Dash (ground or air) | Shift | Bumpers / triggers |
+| Jump, double jump, wall kick | W, Up or Space | A |
+| Dash (ground or air) | Shift | Right bumper / trigger |
+| Rift spell (needs half the blue bar) | U, V or F | Left bumper / trigger |
 | Fast fall, drop through a ledge, use a waystone | S or Down | Down |
 | Jab string (press three times) | J or Z | X |
 | Launcher | K or X | Y |
@@ -34,6 +36,18 @@ lists your charms, and `N` there abandons the climb and starts over). `M` mutes.
 arena `R` restarts. In the dojo `R` resets the dummy, `1`-`4` set its damage to
 0 / 60 / 120 / 180 and `H` shows hitboxes. Touch devices get on-screen buttons.
 
+## Movement
+
+Ground control is immediate: top speed in three frames, a stop in four, and turning
+does not slide. Every jump rises fast under its own gravity and falls under a lighter
+one, and letting go of jump early makes a short hop. In tower rooms, pressing into a
+wall while falling slides down it, and jump kicks off it, up and away, and gives the
+air dash back. Two walls four or five tiles apart can be climbed with kicks alone, so
+shafts are quicker for a player who uses them than their rungs suggest. The numbers
+are in the `PHYS` table at the top of `src/fighter.js`; their shape (instant ground
+acceleration, split jump gravity, a capped rise on release, a short steering lock after
+a wall kick) follows the kit's movement notes.
+
 ## How the combat works
 
 - Hits add damage to an enemy. Launch speed is `(base + growth x damage) x weight`, so
@@ -41,6 +55,15 @@ arena `R` restarts. In the dojo `R` resets the dummy, `1`-`4` set its damage to
 - A launched enemy that flies into another one damages it and passes the launch on.
 - Jabs cancel into the launcher or smash on hit; the launcher and aerials cancel into
   a jump on hit; the dive bounces you back up and spikes its target into the floor.
+  Jabs can be walked forward, a smash can creep while it charges, anything that
+  connects cancels into a dash, and the tail of every recovery gives way to a dash or
+  a jump, so a miss does not root you.
+- **The rift** is the spell. Landed hits fill the blue bar (2 to 6 a hit, more for
+  heavier moves) and every kill drops a mote worth 8. A cast costs half the bar and can
+  interrupt anything you are doing: the room darkens, one cut crosses everything in
+  front of you as far as the next wall and holds it in place, and a moment later the cut
+  bursts and launches all of it. You cannot be hit while casting. It goes through
+  shields and armour, breaks cracked walls, and its burst can finish a boss.
 - Enemies flash white before they attack, and a dash passes through attacks for its
   first few frames.
 - The last enemy standing gets the full kill treatment: freeze, black-and-white
@@ -74,7 +97,7 @@ blast line off-screen.
 | Doors | Walk off the side of a room, jump up through a ceiling opening, or drop through the ledge over a floor opening. Unvisited exits glow. |
 | Cracked walls | Break under any attack. |
 | Seals | Break only once you hold the matching relic. |
-| Arenas | The doors shut and three waves drop in. Clearing one heals 30% and offers a choice of three charms. |
+| Vaults (orange on the map) | A heavier garrison guards them. Clearing one heals 25% and leaves a choice of three charms. No doors lock. |
 | Shrines (green) | Clear your damage, set your return point, and refill the rooms. |
 | Waystones (cyan) | Light two, then press down at one to travel to the other. |
 | Candles and urns | Break them for the odd healing wisp. |
@@ -105,37 +128,53 @@ few attack at once; the rest hang back.
 
 ## The world is generated
 
-`src/world-data.js` is built by `tools/build-world.js` from the
-gothic-action-metroidvania-kit skill (its world and room generators and its measured
-encounter numbers). The tool rewrites the kit's movement profile with this game's jump
-and dash, asks the kit for a world that grows upward, builds each room, then adds what
-the kit does not: one-way rungs under ceiling doors that the hero could not otherwise
-reach, arena rooms, altar and spawn spots, and safe ground under anything the kit
-placed in a spike pit.
+`src/world-data.js` is built by `tools/build-world.js` in two steps.
+
+1. The gothic-action-metroidvania-kit skill's `world.js` lays out the room graph on its
+   24 x 13 chunk grid: regions, door-matched rooms in the kit's measured size mix, loops,
+   shrines within a few rooms of everywhere, a boss at the far end of each region, fast
+   travel near the entry, relic-locked doors and a backtracking pocket. The tool retunes
+   it slightly: region 1 runs along the ground with rooms up to two chunks tall, later
+   regions climb, rooms are capped at 8 chunks and boss rooms are 3 x 1 halls.
+2. `tools/rooms.js` cuts each room out of solid stone, following the kit's level-design
+   notes: a hall per chunk with a two-tile floor and a thick frame, side doors four
+   tiles tall on a flat apron, hatches four tiles wide, vaulted corners, lintels between
+   bays, plinths, wall steps, hanging masses, low crypt passages, spike strips no wider
+   than a jump, and one-way platforms for a minority of the ledges. Chunks stacked in
+   one room are joined by a rung shaft (a chimney four or five tiles wide, which also
+   takes wall kicks), a stairwell against a wall, or an open well with stepped
+   platforms. No step of any climb rises more than three tiles. Enemy packs use the
+   kit's measured pack sizes and enemy mix; where the kit has arena gates, this game
+   has guarded vaults.
 
 ```bash
-node tools/build-world.js --kit <path to the kit's skill folder> --seed 16
+node tools/build-world.js --kit <path to the kit's skill folder> --seed 26
+```
+
+```bash
+node tools/build-world.js --kit <path to the kit's skill folder> --seed 1 --scan 60
 ```
 
 ```bash
 node tools/check-world.js
 ```
 
-The second command needs Playwright. It loads the game headless and runs a movement
-search with the real player physics in every room, and fails if any door, shrine,
-waystone or altar cannot be reached from any door. Run it after every rebuild: the
-kit's own proof only covers one starting door per room. A new seed makes a new tower
-and discards saved progress.
+The second command prints one line per seed (rooms, loops, how far the last region
+climbs, shrines per region) to pick a seed by. The third needs Playwright: it loads the
+game headless and runs a movement search with the real player physics in every room
+(walks, jumps, double jumps, dashes, drops, wall kicks), and fails if any door, shrine,
+waystone or altar cannot be reached from any door. Run it after every rebuild and after
+any change to `PHYS`. A new seed makes a new tower and discards saved progress.
 
 ## Layout
 
 | File | Contents |
 |---|---|
-| `src/moves.js` | Frame data for the player's attacks, enemy types, boss moves |
+| `src/moves.js` | Frame data for the player's attacks and the spell, enemy types, boss moves |
 | `src/fighter.js` | Shared movement and launch physics, and the player controller |
 | `src/enemies.js` | Enemy and boss AI, launched-enemy physics, enemy-on-enemy collisions |
 | `src/tiles.js` | Tile grid for tower rooms: collision, walkable spans, queries |
-| `src/tower.js` | Rooms, doors and locks, the impact kill rule, arenas, bosses, shrines, altars, saving |
+| `src/tower.js` | Rooms, doors and locks, the impact kill rule, vaults, bosses, shrines, altars, saving |
 | `src/charms.js` | Charm list and their effects |
 | `src/world-data.js` | The generated tower (do not edit by hand) |
 | `src/fx.js` | Particles, slash arcs, rings, lightning, trails, impact frames |
@@ -143,7 +182,7 @@ and discards saved progress.
 | `src/audio.js` | Synthesised sound effects (WebAudio, no audio files) |
 | `src/input.js` | Keyboard, gamepad and touch with input buffering |
 | `src/main.js` | Game state, hit resolution, waves, hit-stop, camera and the main loop |
-| `tools/` | World builder and world checker |
+| `tools/` | World builder, room builder and world checker |
 
 Most tuning lives in `src/moves.js`, the `PHYS` / `LAUNCH` tables at the top of
 `src/fighter.js`, and `SPLAT` / `REGIONS` at the top of `src/tower.js`.

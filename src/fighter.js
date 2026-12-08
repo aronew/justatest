@@ -1,11 +1,17 @@
 'use strict';
 // Shared fighter physics and the player controller.
 
+// The shape follows the kit's movement notes: ground control is instant, every jump rises
+// under its own high gravity and falls under a lower one (a fast rise, a readable fall),
+// letting go of jump caps the rise for a short hop, and walls can be slid down and kicked off.
 const PHYS = {
-  GRAV: 0.62, MAXFALL: 14, FASTFALL: 20,
-  RUN_MAX: 7.4, RUN_ACC: 1.2, AIR_MAX: 6.6, AIR_ACC: 0.6,
-  JUMP: -14, DJUMP: -12.5,
-  DASH_SPEED: 15.5, DASH_T: 11, DASH_CD: 26, DASH_DODGE: 9,
+  GRAV: 0.86, MAXFALL: 17, FASTFALL: 25,
+  RUN_MAX: 7.8, RUN_ACC: 3.4, STOP: 0.45, AIR_MAX: 7.6, AIR_ACC: 1.05, AIR_DRAG: 0.9,
+  JUMP: -21, JUMP_GRAV: 1.4,             // apex ~150 px (2.3 tiles) in 15 frames
+  DJUMP: -16.5, DJUMP_GRAV: 1.0,         // apex ~135 px (2.1 tiles) in 16 frames
+  HOP_CAP: -7.5,                         // rising speed left after releasing jump early
+  WALL_JUMP: -19.5, WALL_GRAV: 1.0, WALL_PUSH: 11.5, WALL_LOCK: 9, WALL_SLIDE: 4.2, WALL_GRACE: 6,   // a kick rises ~190 px
+  DASH_SPEED: 19, DASH_T: 11, DASH_CD: 22, DASH_DODGE: 9,
 };
 // Launch physics for whoever is in hit-stun.
 const LAUNCH = { DRAG_X: 0.978, DRAG_Y: 0.985, GRAV: 0.52, MAXFALL: 17, TUMBLE_KB: 8 };
@@ -19,6 +25,8 @@ function makeFighter(x, y, opts) {
     hw: 22, h: 92, weight: 1,
     grounded: false, ground: null, justLanded: false, landSpeed: 0, hitWall: 0,
     coyote: 0, jumps: 2, airJumps: 1, boost: 0, jumped: 0, dropT: 0, jumpHeld: false, passSoft: false,
+    riseGrav: 0, wallDir: 0, wallT: 0, wallLock: 0, sliding: false,
+    mana: 0, manaPop: 0, rift: null,
     hitCeil: 0, wallV: 0, launchV: 0, speedMul: 1,
     dashT: 0, dashCd: 0, airDash: true, dashDir: 1, dodge: 0,
     move: null, mf: 0, mphase: '', charge: 0, moveHit: false, hitIds: null, diving: false, diveRec: 0, chargeFlashed: false,
@@ -131,15 +139,33 @@ function startMove(p, name, ax) {
 
 function endMove(p) {
   if (p.move && p.move.chargeable) Sfx.chargeStop();
+  if (p.move && p.move.spell && p.rift) { for (const e of p.rift.held) e.pin = 0; p.rift = null; }
   p.move = null; p.diving = false; p.trailOn = false;
   p.rot = 0;
 }
 
-function doJump(p) {
+// A kick off the wall the player is touching (or just left): up and away, with steering
+// held for a moment so the kick always carries. Gives the air dash back, not the air jump.
+function wallJump(p) {
   Input.consume('jump');
+  const d = p.wallDir;
+  p.vy = PHYS.WALL_JUMP; p.riseGrav = PHYS.WALL_GRAV;
+  p.vx = -d * PHYS.WALL_PUSH; p.facing = -d;
+  p.wallLock = PHYS.WALL_LOCK; p.wallT = 0; p.sliding = false;
+  p.grounded = false; p.coyote = 0; p.jumpHeld = true; p.airDash = true; p.dashT = 0;
+  p.sx = 0.78; p.sy = 1.25;
+  if (G.mode === 'tower' && Tower.s) Tower.s.kicks = (Tower.s.kicks || 0) + 1;
+  FX.wallKick(p.x + d * p.hw, p.y - 30, -d);
+  Sfx.jump(false);
+  return true;
+}
+
+function doJump(p) {
   const air = !(p.grounded || p.coyote > 0);
-  if (air) { if (p.jumps <= 0) return false; p.jumps--; p.vy = PHYS.DJUMP; }
-  else { p.jumps = p.airJumps; p.vy = PHYS.JUMP; }
+  if (air && p.wallT > 0) return wallJump(p);
+  Input.consume('jump');
+  if (air) { if (p.jumps <= 0) return false; p.jumps--; p.vy = PHYS.DJUMP; p.riseGrav = PHYS.DJUMP_GRAV; }
+  else { p.jumps = p.airJumps; p.vy = PHYS.JUMP; p.riseGrav = PHYS.JUMP_GRAV; }
   p.grounded = false; p.coyote = 0; p.jumpHeld = true;
   p.sx = 0.78; p.sy = 1.25;
   FX.jumpDust(p.x, p.y, air);
@@ -167,18 +193,118 @@ function tryActions(p, ax) {
   if (B.smash > 0) { startMove(p, p.grounded ? 'smash' : 'dive', ax); return true; }
   if (B.launch > 0) { startMove(p, p.grounded ? 'launcher' : 'uair', ax); return true; }
   if (B.atk > 0) { startMove(p, p.grounded ? 'jab1' : 'nair', ax); return true; }
-  if (B.jump > 0 && (p.grounded || p.coyote > 0 || p.jumps > 0)) { if (doJump(p)) { p.dashT = 0; return true; } }
+  if (B.jump > 0 && (p.grounded || p.coyote > 0 || p.jumps > 0 || p.wallT > 0)) { if (doJump(p)) { p.dashT = 0; return true; } }
   if (B.dash > 0 && p.dashCd <= 0 && p.dashT <= 0 && (p.grounded || p.airDash)) { startDash(p, ax); return true; }
   return false;
+}
+
+// Walking an attack forward stops at the edge of the ground it started on.
+function ledgeGuard(p) {
+  const g = p.ground;
+  if (p.grounded && g && Math.abs(p.vx) < 4 && ((p.vx < 0 && p.x + p.vx < g.x0 + 10) || (p.vx > 0 && p.x + p.vx > g.x1 - 10))) p.vx = 0;
+}
+
+function gainMana(p, n) {
+  const was = p.mana;
+  p.mana = Math.min(SPELL.max, p.mana + n);
+  if (was < SPELL.cost && p.mana >= SPELL.cost) { p.manaPop = 1; Sfx.manaReady(); }
+}
+
+function canCast(p) { return p.mana >= SPELL.cost && !(p.move && p.move.spell) && !p.dead && p.hitstun <= 0; }
+
+// The cast can interrupt anything the player is doing, on the ground or in the air.
+function startSpell(p, ax) {
+  Input.consume('spell');
+  if (p.move) endMove(p);
+  if (ax) p.facing = ax;
+  p.mana -= SPELL.cost; p.manaPop = 0.6;
+  p.move = SPELL; p.mf = 0; p.mphase = 'go'; p.moveHit = false; p.hitIds = new Set();
+  p.charge = 0; p.dashT = 0; p.landLag = 0; p.diving = false; p.wallLock = 0;
+  p.vx = 0; p.vy = 0; p.riseGrav = 0;
+  p.rift = { dir: p.facing, x: p.x, y: p.y - 52, len: SPELL.reach, held: [] };
+  G.hitstop = Math.max(G.hitstop, 7);               // the world stops for a beat as the circle opens
+  if (G.mode === 'tower' && Tower.s) Tower.s.casts = (Tower.s.casts || 0) + 1;
+  FX.spellStart(p);
+  Sfx.spellStart();
+}
+
+// Windup, the cut (everything in front is struck and held in place), then the burst.
+function runSpell(p, ax) {
+  const S = SPELL, R = p.rift, f = p.mf++, B = Input.buf;
+  FX.dimHold = 3;
+  if (f < S.burstAt + 4) { p.vx = 0; p.vy = 0; }
+  if (f < S.windup) { FX.spellCharge(p, f / S.windup); return false; }
+
+  if (f === S.windup) {
+    // how far the cut runs before it meets a wall
+    R.x = p.x; R.y = p.y - 60;
+    if (Tiles.on) {
+      let len = 40;
+      while (len < S.reach && !Tiles.solidAt(R.x + R.dir * (len + 24), p.y - 84)) len += 24;      // traced at head height, so it clears a one-tile step
+      R.len = len;
+    }
+    const cx = R.x + R.dir * R.len / 2;
+    for (const e of G.enemies) {
+      if (e.dead || e.invuln > 0) continue;
+      const ey = e.y - e.h / 2;
+      if (Math.abs(e.x - cx) > R.len / 2 + e.hw + 30 || ey < R.y - S.up || ey - e.h / 2 > R.y + S.down) continue;
+      Game.applyHit(p, e, S.CUT, 0, R.dir, e.x, ey);
+      if (e.dead) continue;
+      e.pin = S.burstAt - S.windup + 2; e.vx = 0; e.vy = 0;
+      p.hitIds.add(e.id); R.held.push(e);
+      FX.spellMark(e.x, ey);
+    }
+    if (Tiles.on) Tower.playerSwing(p, S.BURST, cx, R.y - (S.up - S.down) / 2, { hw: R.len / 2, hh: (S.up + S.down) / 2 });
+    G.hitstop = Math.max(G.hitstop, R.held.length ? 9 : 5);
+    FX.spellCut(R);
+    Sfx.spellCut();
+    return false;
+  }
+
+  if (f < S.burstAt) {
+    // the held cut: more lines cross each target while the rift hangs in the air
+    if ((f - S.windup) % 5 === 2) {
+      for (const e of R.held) if (!e.dead) FX.spellMark(e.x + rand(-14, 14), e.y - e.h / 2 + rand(-20, 20), true);
+      if (R.held.length) Sfx.spellTick((f - S.windup) / (S.burstAt - S.windup));
+    }
+    return false;
+  }
+
+  if (f === S.burstAt) {
+    let n = 0;
+    for (const e of R.held) {
+      if (e.dead) continue;
+      e.pin = 0; n++;
+      const ey = e.y - e.h / 2;
+      FX.spellBurst(e.x, ey, 1);
+      Game.applyHit(p, e, S.BURST, 0, e.x === p.x ? R.dir : Math.sign(e.x - p.x), e.x, ey);
+    }
+    FX.spellRelease(R, n);
+    Sfx.spellBurst(n > 0);
+    if (n) { G.hitstop = Math.max(G.hitstop, 13); G.cam.punch = 0.1; G.slowT = G.slowMax = Math.max(G.slowT, 14); }
+    p.vx = -R.dir * 5;                               // the release kicks the caster back a step
+    return false;
+  }
+
+  // recovery: a dash or a jump ends it early
+  if (f >= S.burstAt + 6) {
+    if (B.dash > 0 && p.dashCd <= 0 && (p.grounded || p.airDash)) { endMove(p); startDash(p, ax); return false; }
+    if (B.jump > 0 && (p.grounded || p.jumps > 0 || p.wallT > 0)) { endMove(p); doJump(p); return true; }
+  }
+  if (p.grounded) p.vx *= 0.8;
+  if (f + 1 >= S.end) endMove(p);
+  return f >= S.burstAt + 4;
 }
 
 // Advances the current move one frame. Returns whether gravity applies.
 function runMove(p, ax) {
   const m = p.move, B = Input.buf;
+  if (m.spell) return runSpell(p, ax);
 
   if (p.mphase === 'charge') {
     p.charge++;
-    p.vx *= 0.75;
+    p.vx = p.grounded ? approach(p.vx, ax * 2.4, 0.8) : p.vx * 0.9;       // creep while charging
+    ledgeGuard(p);
     if (ax) p.facing = ax;
     if (p.charge === 1) Sfx.chargeStart();
     FX.chargeTick(p, Math.min(1, p.charge / m.maxCharge));
@@ -206,15 +332,15 @@ function runMove(p, ax) {
       return false;
     }
     p.trailOn = false;
-    if (ax) p.vx = approach(p.vx, ax * PHYS.AIR_MAX, PHYS.AIR_ACC * 0.6);
-    if (B.jump > 0 && p.jumps > 0) { endMove(p); doJump(p); return true; }
+    if (ax) p.vx = approach(p.vx, ax * PHYS.AIR_MAX, PHYS.AIR_ACC * 0.8);
+    if (B.jump > 0 && (p.jumps > 0 || p.wallT > 0)) { endMove(p); doJump(p); return true; }
     if (--p.diveRec <= 0) endMove(p);
     return true;
   }
 
   if (f === m.startup) {
     if (m.lunge) p.vx = p.facing * m.lunge * (1 + 0.35 * c);
-    if (m.rise && p.grounded) { p.vy = m.rise; p.grounded = false; p.coyote = 0; p.jumps = p.airJumps; FX.jumpDust(p.x, p.y, false); }
+    if (m.rise && p.grounded) { p.vy = m.rise; p.riseGrav = 0; p.grounded = false; p.coyote = 0; p.jumps = p.airJumps; FX.jumpDust(p.x, p.y, false); }
     if (m.chargeable && c >= 1 && Tiles.on) Tower.stormShot(p);
     FX.swing(p, m, c);
     Sfx.swoosh(m.power);
@@ -222,8 +348,9 @@ function runMove(p, ax) {
   // Every enemy inside the hitbox is hit once per swing.
   if (f >= m.startup && f < endActive) Game.tryHit(p, m);
 
-  if (p.grounded) p.vx *= 0.82;
-  else if (ax) p.vx = approach(p.vx, ax * PHYS.AIR_MAX, PHYS.AIR_ACC * 0.6);
+  // Light ground attacks can be walked forward; heavier ones plant their feet. Aerials steer freely.
+  if (p.grounded) { p.vx = m.power <= 1 && ax === p.facing && f >= m.startup ? approach(p.vx, ax * 3.2, 0.9) : p.vx * 0.82; if (f > m.startup + 2) ledgeGuard(p); }
+  else if (ax) p.vx = approach(p.vx, ax * PHYS.AIR_MAX, PHYS.AIR_ACC * 0.8);
 
   // Jab string continues on hit or whiff.
   if (m.next && B.atk > 0 && (p.moveHit || f >= endActive) && f >= m.startup + 2) { startMove(p, m.next, ax); return true; }
@@ -233,8 +360,14 @@ function runMove(p, ax) {
       if (B.launch > 0) { startMove(p, 'launcher', ax); return true; }
       if (B.smash > 0) { startMove(p, 'smash', ax); return true; }
     }
-    if ((m.name === 'launcher' || m.air) && B.jump > 0 && p.jumps > 0 && !p.grounded) { endMove(p); doJump(p); return true; }
-    if (m.air && B.dash > 0 && p.airDash && p.dashCd <= 0) { endMove(p); startDash(p, ax); return false; }
+    if ((m.name === 'launcher' || m.air) && B.jump > 0 && (p.jumps > 0 || p.wallT > 0) && !p.grounded) { endMove(p); doJump(p); return true; }
+    if (!m.air && m.power <= 1 && B.jump > 0 && p.grounded && f >= endActive) { endMove(p); doJump(p); return true; }
+    if (B.dash > 0 && p.dashCd <= 0 && (p.grounded ? f >= endActive : p.airDash)) { endMove(p); startDash(p, ax); return false; }
+  }
+  // The tail of any recovery gives way to a dash or a jump, hit or miss, so a whiff never roots you.
+  if (f >= endActive + Math.ceil(m.recovery * 0.55)) {
+    if (B.dash > 0 && p.dashCd <= 0 && (p.grounded || p.airDash)) { endMove(p); startDash(p, ax); return false; }
+    if (B.jump > 0 && p.grounded) { endMove(p); doJump(p); return true; }
   }
   if (f + 1 >= total) endMove(p);
   return true;
@@ -267,7 +400,7 @@ function updatePlayerHitstun(p) {
     if (p.tumble) {
       if (p.landSpeed > 11 && Tiles.on && Tower.impact(p, p.landSpeed, p.x, p.y, 0, -1)) return;
       if (p.landSpeed > 11) { p.vy = -p.landSpeed * 0.45; p.vx *= 0.8; p.grounded = false; p.ground = null; p.y -= 0.5; p.rotV *= -0.6; }
-      else { p.hitstun = 0; p.landLag = 8; p.vx *= 0.5; }
+      else { p.hitstun = 0; p.landLag = 5; p.vx *= 0.5; }
     }
   }
   if (p.hitstun <= 0) { p.hitstun = 0; p.tumble = false; p.rot = 0; p.jumps = Math.max(p.jumps, p.airJumps); p.airDash = true; }
@@ -289,9 +422,20 @@ function updatePlayer(p) {
   if (p.hitstun > 0) {
     updatePlayerHitstun(p);
   } else {
-    if (p.grounded) { p.coyote = 6; p.jumps = p.airJumps + 1; p.airDash = true; }
+    if (p.grounded) { p.coyote = 6; p.jumps = p.airJumps + 1; p.airDash = true; p.wallT = 0; p.wallLock = 0; }
     else if (p.coyote > 0) p.coyote--;
     else if (p.jumps > p.airJumps) p.jumps = p.airJumps;
+    // Which wall, if any, the player is up against (tower rooms only). It stays live for a few
+    // frames after contact so a kick does not need to be frame-perfect.
+    if (p.wallT > 0) p.wallT--;
+    if (p.wallLock > 0) p.wallLock--;
+    p.sliding = false;
+    if (Input.buf.spell > 0 && p.landLag <= 0 && canCast(p)) startSpell(p, ax);
+    if (Tiles.on && !p.grounded) {
+      for (const d of [ax || p.facing, -(ax || p.facing)]) {
+        if (Tiles.solidAt(p.x + d * (p.hw + 3), p.y - p.h * 0.3) && Tiles.solidAt(p.x + d * (p.hw + 3), p.y - p.h * 0.72)) { p.wallDir = d; p.wallT = PHYS.WALL_GRACE; break; }
+      }
+    }
 
     let gravity = true;
     if (p.move) {
@@ -299,34 +443,47 @@ function updatePlayer(p) {
     } else if (p.dashT > 0) {
       p.dashT--;
       p.vx = p.dashDir * PHYS.DASH_SPEED * (p.dashT < 3 ? 0.6 : 1);
-      p.vy = 0; gravity = false;
+      p.vy = 0; gravity = false; p.riseGrav = 0;
       if (p.dashT % 2 === 0) FX.ghost(p, 'red', 9);
-      if (p.dashT === 0) p.vx = p.dashDir * 6.5;
+      if (p.dashT === 0) p.vx = p.dashDir * (ax === p.dashDir ? PHYS.RUN_MAX : 5);      // keep running out of a dash
       tryActions(p, ax);
     } else if (p.landLag > 0) {
       p.landLag--;
       p.vx *= 0.8;
     } else {
-      if (ax !== 0) {
-        p.facing = ax;
-        const max = (p.grounded ? PHYS.RUN_MAX : PHYS.AIR_MAX) * p.speedMul, acc = p.grounded ? PHYS.RUN_ACC : PHYS.AIR_ACC;
-        const turning = p.vx * ax < 0;
-        if (Math.abs(p.vx) <= max || turning) p.vx = approach(p.vx, ax * max, acc * (turning ? 1.9 : 1));
-        else p.vx *= 0.94;
-      } else {
-        p.vx *= p.grounded ? 0.72 : 0.96;
-        if (Math.abs(p.vx) < 0.05) p.vx = 0;
+      const steer = p.wallLock > 0 ? 0 : ax;                   // just kicked off a wall: steering waits
+      if (steer !== 0) {
+        p.facing = steer;
+        const max = (p.grounded ? PHYS.RUN_MAX : PHYS.AIR_MAX) * p.speedMul;
+        if (p.grounded) {
+          // on the ground, turning is immediate and top speed comes in two or three frames
+          if (p.vx * steer < 0) p.vx = 0;
+          p.vx = Math.abs(p.vx) > max ? p.vx * 0.9 : approach(p.vx, steer * max, PHYS.RUN_ACC);
+        } else if (Math.abs(p.vx) <= max || p.vx * steer < 0) p.vx = approach(p.vx, steer * max, PHYS.AIR_ACC * (p.vx * steer < 0 ? 1.5 : 1));
+        else p.vx *= 0.95;
+      } else if (p.wallLock <= 0) {
+        p.vx *= p.grounded ? PHYS.STOP : PHYS.AIR_DRAG;
+        if (Math.abs(p.vx) < 0.3) p.vx = 0;
+      }
+      // pressing into a wall while falling: slide
+      if (!p.grounded && p.wallT === PHYS.WALL_GRACE && ax === p.wallDir && p.vy > 0) {
+        p.sliding = true; p.facing = -p.wallDir;
+        if (p.vy > PHYS.WALL_SLIDE) p.vy = approach(p.vy, PHYS.WALL_SLIDE, 1.6);
+        if ((G.frame & 3) === 0) FX.wallSlide(p.x + p.wallDir * p.hw, p.y - 20, -p.wallDir);
       }
       tryActions(p, ax);
     }
 
     if (!p.grounded && gravity) {
-      p.vy += PHYS.GRAV;
-      if (p.jumpHeld && !H.jump) { if (p.vy < -4) p.vy *= 0.5; p.jumpHeld = false; }
+      // Split gravity: a jump rises under its own high gravity until its apex, then everything falls the same.
+      if (p.vy >= 0) p.riseGrav = 0;
+      const attacking = p.move && p.move.air && p.mf < p.move.startup + p.move.active;
+      p.vy += p.riseGrav || (attacking && p.vy > 0 ? PHYS.GRAV * 0.6 : PHYS.GRAV);         // aerials hang a little while they are out
+      if (p.jumpHeld && !H.jump) { if (p.vy < PHYS.HOP_CAP) p.vy = PHYS.HOP_CAP; p.jumpHeld = false; }
       if (p.vy >= 0) p.jumpHeld = false;
       const diveFall = p.move && p.move.name === 'dive';
-      if (H.down && p.vy > 0 && !diveFall) p.vy += 0.7;
-      const cap = H.down ? PHYS.FASTFALL : PHYS.MAXFALL;
+      if (H.down && p.vy > 0 && !diveFall && !p.sliding) p.vy += 0.9;
+      const cap = p.sliding ? PHYS.WALL_SLIDE : H.down ? PHYS.FASTFALL : PHYS.MAXFALL;
       if (p.vy > cap && !diveFall) p.vy = cap;
     }
     if (p.grounded && p.vy > 0) p.vy = 0;
@@ -358,7 +515,7 @@ function landPlayer(p) {
         if (!hit) Game.diveShock(p);
       }
     } else if (p.move.air) {
-      endMove(p); p.landLag = 4;
+      endMove(p); p.landLag = 2;
     }
   }
   const s = clamp(speed / 20, 0.1, 0.45);
@@ -391,6 +548,11 @@ function posePlayer(p, ax) {
         } else if (f < m.startup) { lean = -p.facing * 0.5; tsy = 0.86; tsx = 1.12; }
         else { lean = p.facing * 0.7 * (1 - t * t); tsx = 1 + 0.3 * (1 - t); tsy = 1 - 0.12 * (1 - t); }
         break;
+      case 'rift':
+        if (f < m.windup) { lean = -p.facing * 0.3 * (f / m.windup); tsy = 0.9; tsx = 1.1; }
+        else if (f < m.burstAt) { lean = p.facing * 0.55; tsx = 1.22; tsy = 0.86; }
+        else { lean = -p.facing * 0.2 * (1 - t); tsy = 1.06; }
+        break;
       case 'nair': rot = p.facing * TAU * 2 * easeOut(clamp(f / total, 0, 1)); tsx = 0.92; break;
       case 'uair': rot = -p.facing * TAU * easeOut(clamp(f / total, 0, 1)); tsy = 1.12; break;
       case 'dive':
@@ -403,6 +565,7 @@ function posePlayer(p, ax) {
   } else {
     p.rot = 0;
     if (p.dashT > 0) { lean = p.dashDir * 0.55; tsx = 1.2; tsy = 0.86; }
+    else if (p.sliding) { lean = p.wallDir * 0.16; tsx = 0.94; tsy = 1.05; }
     else if (p.grounded) lean = p.vx * 0.024;
     else { lean = p.vx * 0.016; tsy = 1 + clamp(Math.abs(p.vy) * 0.012, 0, 0.18); tsx = 2 - tsy; }
   }

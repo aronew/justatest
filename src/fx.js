@@ -25,7 +25,7 @@ const HOT = ['white', 'hot', 'yellow', 'orange'];
 const FX = {
   sparks: [], embers: [], arcs: [], rings: [], lines: [], lights: [], bolts: [],
   ghosts: [], dust: [], glints: [], beams: [], trails: [],
-  flash: 0, flashCol: 'white',
+  flash: 0, flashCol: 'white', dim: 0, dimHold: 0,
   trauma: 0, kickX: 0, kickY: 0,
   impact: null,
 
@@ -465,7 +465,104 @@ const FX = {
     for (let i = 0; i < 16; i++) this.ember(x + rand(-36, 36), y + rand(-10, 50), rand(-0.6, 0.6), -rand(1, 3.5), { col: pick(['green', 'white']), life: rand(26, 50), rise: 0.08 });
   },
 
+  // ---- the spell --------------------------------------------------------
+
+  // The circle opens under the caster and the room goes dark.
+  spellStart(p) {
+    const x = p.x, y = p.y - 50;
+    this.dimHold = 20;
+    this.ring(x, p.y - 4, 40, 230, { sy: 0.26, w: 7, col: 'violet', life: 26 });
+    this.ring(x, p.y - 4, 20, 170, { sy: 0.26, w: 4, col: 'cyan', life: 22 });
+    this.ring(x, y, 320, 30, { w: 5, col: 'purple', life: 14 });
+    this.glint(x, y, 170, { col: 'cyan', life: 12, rot: 0 });
+    this.light(x, y, 300, 'violet', 30, 0.7);
+    this.flashScreen(0.22, 'violet');
+    for (let i = 0; i < 18; i++) { const a = rand(TAU); this.line(x, y, a, rand(300, 460), rand(30, 70), rand(60, 150), { w: rand(2, 5), col: pick(['violet', 'cyan', 'white']), life: rand(9, 15) }); }
+  },
+  // Power gathers: motes and lines fall inward while the circle tightens.
+  spellCharge(p, t) {
+    const x = p.x, y = p.y - 50;
+    this.light(x, y, 150 + t * 120, 'violet', 3, 0.3 + t * 0.4);
+    this.light(x, y, 50 + t * 40, 'cyan', 3, 0.5 + t * 0.4);
+    for (let i = 0; i < 2; i++) { const a = rand(TAU), d = rand(120, 240); this.spark(x + Math.cos(a) * d, y + Math.sin(a) * d, a + Math.PI, d / 9, { col: pick(['cyan', 'white', 'purple']), grav: 0, life: 9, w: 2.5, drag: 1 }); }
+    if (Math.random() < 0.6) { const a = rand(TAU); this.line(x, y, a, rand(180, 280), 30, rand(40, 110), { w: rand(2, 4), col: pick(['violet', 'cyan']), life: 8 }); }
+    if (Math.random() < 0.35) this.bolt(x + rand(-60, 60), y + rand(-70, 60), x + rand(-18, 18), y + rand(-18, 18), { col: 'cyan', w: 2.5, life: 5 });
+    if (Math.random() < 0.5) this.ember(x + rand(-90, 90), p.y, rand(-0.5, 0.5), -rand(2, 5), { col: pick(['violet', 'cyan', 'purple']), life: rand(16, 30), r: rand(2, 5) });
+  },
+  // The cut: one line across the room that stays open until it bursts.
+  spellCut(R) {
+    const ang = R.dir > 0 ? 0 : Math.PI, x1 = R.x + R.dir * R.len;
+    this.dimHold = 40;
+    this.flashScreen(0.6, 'white');
+    this.shake(0.55, ang);
+    this.beam(R.x - R.dir * 40, R.y, ang, R.len + 60, 46, { life: 13, cols: ['violet', 'purple', 'cyan', 'white'] });
+    this.beam(R.x - R.dir * 60, R.y, ang, R.len + 90, 7, { life: 34, cols: ['violet', 'cyan', 'white'] });
+    this.arc(R.x, R.y, 150, -1.25, 1.25, { col: 'cyan', w: 46, rot: ang, life: 13, grow: 3 });
+    this.arc(R.x, R.y, 108, -1.05, 1.05, { col: 'white', w: 20, rot: ang, life: 10, grow: 2 });
+    this.glint(R.x + R.dir * 30, R.y, 240, { col: 'white', life: 11, rot: 0 });
+    this.glint(x1, R.y, 150, { col: 'cyan', life: 12 });
+    this.ring(R.x, R.y, 30, 260, { w: 9, col: 'cyan', life: 14 });
+    for (let d = 60; d < R.len; d += 70) {
+      const x = R.x + R.dir * d;
+      this.sparkBurst(x, R.y, -Math.PI / 2, 1.3, 3, 3, 11, { cols: ['cyan', 'white', 'purple'], grav: 0.05 });
+      this.sparkBurst(x, R.y, Math.PI / 2, 1.3, 2, 3, 9, { cols: ['cyan', 'white', 'purple'], grav: 0.05 });
+      this.light(x, R.y, 110, 'violet', 30, 0.35);
+    }
+  },
+  // A slash drawn through a held target.
+  spellMark(x, y, small) {
+    const a = rand(-0.9, 0.9) + (Math.random() < 0.5 ? 0 : Math.PI);
+    this.line(x, y, a, -150, -60, small ? 170 : 240, { w: small ? 3.5 : 6, col: 'white', life: 7 });
+    this.line(x, y, a, -150, -60, small ? 170 : 240, { w: small ? 8 : 12, col: 'cyan', life: 9 });
+    this.glint(x, y, small ? 70 : 120, { col: 'white', life: 7 });
+    this.sparkBurst(x, y, a, 0.5, small ? 3 : 7, 5, 15, { cols: ['cyan', 'white', 'purple'], grav: 0.05 });
+    if (!small) { this.ring(x, y, 10, 90, { w: 6, col: 'cyan', life: 10 }); this.light(x, y, 160, 'cyan', 12, 0.6); }
+  },
+  // The burst at one target.
+  spellBurst(x, y, k) {
+    this.ring(x, y, 20, 300 * k, { w: 16, col: 'white', life: 16 });
+    this.ring(x, y, 10, 210 * k, { w: 10, col: 'cyan', life: 20 });
+    this.ring(x, y, 10, 150 * k, { w: 8, col: 'violet', life: 26 });
+    this.lineBurst(x, y, 16, { cols: ['white', 'cyan', 'violet'], scale: 1.4 * k, d0: 30 });
+    this.boltBurst(x, y, 9, 40, 280 * k, { col: 'cyan', w: 3, life: 8 });
+    this.sparkBurst(x, y, 0, Math.PI, 26, 6, 24, { cols: ['cyan', 'white', 'purple', 'violet'], grav: 0.1 });
+    this.emberBurst(x, y, 16, 9, { col: 'violet' });
+    this.emberBurst(x, y, 10, 7, { col: 'cyan' });
+    this.light(x, y, 420 * k, 'cyan', 22, 0.9);
+    this.glint(x, y, 300 * k, { col: 'white', life: 12 });
+  },
+  // The whole line lets go.
+  spellRelease(R, hits) {
+    const ang = R.dir > 0 ? 0 : Math.PI;
+    this.dimHold = hits ? 8 : 0;
+    this.flashScreen(hits ? 0.75 : 0.4, 'white');
+    this.shake(hits ? 0.85 : 0.4, ang);
+    this.beam(R.x - R.dir * 40, R.y, ang, R.len + 80, 90, { life: 16, cols: ['violet', 'purple', 'cyan', 'white'] });
+    for (let d = 40; d < R.len; d += 90) {
+      const x = R.x + R.dir * d;
+      this.ring(x, R.y, 10, rand(90, 150), { w: 7, col: pick(['cyan', 'violet']), life: rand(12, 18) });
+      this.sparkBurst(x, R.y, -Math.PI / 2, 1.5, 5, 5, 17, { cols: ['cyan', 'white', 'purple'], grav: 0.12 });
+      this.ember(x, R.y, rand(-2, 2), -rand(2, 6), { col: pick(['violet', 'cyan']), life: rand(24, 46) });
+      if (Math.random() < 0.6) this.bolt(x, R.y - rand(60, 170), x + rand(-40, 40), R.y + rand(40, 110), { col: 'cyan', w: 3, life: 7 });
+    }
+  },
+  manaGet(x, y) {
+    this.ring(x, y, 46, 8, { w: 5, col: 'cyan', life: 9 });
+    this.light(x, y, 110, 'cyan', 10, 0.6);
+    this.sparkBurst(x, y, -Math.PI / 2, 1.2, 5, 2, 7, { cols: ['cyan', 'white'], grav: -0.05 });
+  },
+
   // ---- tower ------------------------------------------------------------
+
+  wallKick(x, y, dir) {
+    this.ring(x, y, 6, 54, { rot: 0, sx: 0.3, w: 6, col: 'white', life: 9 });
+    this.sparkBurst(x, y, dir > 0 ? 0 : Math.PI, 0.9, 7, 3, 10, { cols: ['white', 'hot'] });
+    for (let i = 0; i < 3; i++) this.puff(x, y + rand(-20, 20), dir * rand(0.5, 2), rand(-1, 1), rand(8, 14));
+  },
+  wallSlide(x, y, dir) {
+    this.puff(x, y, dir * rand(0.2, 0.8), -rand(0.3, 1), rand(5, 9), { a: 0.25 });
+    if (Math.random() < 0.5) this.spark(x, y, -Math.PI / 2 + dir * 0.4, rand(1, 3), { col: 'white', grav: 0.1, life: 8 });
+  },
 
   // A launched body meets a wall, floor or ceiling. `ang` points away from the surface.
   splat(x, y, ang, s, col = 'hot') {
@@ -574,6 +671,9 @@ const FX = {
       for (let i = 0; i < t.pts.length; i++) { const p = t.pts[i]; p.age += dt; if (p.age < t.maxAge) t.pts[j++] = p; }
       t.pts.length = j;
     }
+    if (this.dimHold > 0) this.dimHold -= dt;
+    this.dim = lerp(this.dim, this.dimHold > 0 ? 1 : 0, 1 - Math.pow(this.dimHold > 0 ? 0.7 : 0.86, dt));
+    if (this.dim < 0.004) this.dim = 0;
     this.flash *= Math.pow(0.8, dt);
     if (this.flash < 0.004) this.flash = 0;
     this.trauma = Math.max(0, this.trauma - 0.035 * dt);

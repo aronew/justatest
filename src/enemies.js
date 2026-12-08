@@ -12,7 +12,7 @@ function makeEnemy(type, x, y) {
     tele: 0, atkHit: false, leaping: false, hitSet: new Set(), speedMul: rand(0.85, 1.15),
     // tower state
     aggro: !Tiles.on, asleep: false, pack: 0, home: x, patrol: randSign(), patrolT: rand(20, 120),
-    frozen: 0, fleeCd: 0, hitMe: false, pendingSplat: 0, dvx: 0, dvy: 0, stunned: false,
+    frozen: 0, pin: 0, fleeCd: 0, hitMe: false, pendingSplat: 0, dvx: 0, dvy: 0, stunned: false,
     poise: 0, broken: 0, finish: false, bm: null, moveCd: {},
   });
   e.trail = FX.newTrail({ maxAge: 20, col: 'red', core: 'white' });
@@ -428,6 +428,7 @@ function bossSlam(e, p) {
 
 function updateEnemy(e, p) {
   e.px = e.x; e.py = e.y;
+  if (e.pin > 0) { e.pin--; e.vx = 0; e.vy = 0; e.flash = 3; if (e.hitstun < 6) e.hitstun = 6; return; }   // held by the spell's cut
   if (e.flash > 0) e.flash--;
   if (e.invuln > 0) e.invuln--;
   if (e.dropT > 0) e.dropT--;

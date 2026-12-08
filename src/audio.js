@@ -166,6 +166,24 @@ const Sfx = (() => {
     shrine() { tone('sine', 440, 660, 0.5, 0.14); tone('sine', 660, 880, 0.6, 0.1, 0.15); tone('triangle', 1320, 1320, 0.5, 0.05, 0.3); },
     ward() { tone('triangle', 880, 220, 0.4, 0.2); noise(0.3, 0.2, 'bandpass', 2000, 600, 2); },
     bossRoar() { tone('sawtooth', 90, 46, 1.1, 0.35); tone('sawtooth', 93, 44, 1.1, 0.3); noise(0.9, 0.3, 'lowpass', 900, 120, 0.7); },
+    // The spell: a rising chord as the circle opens, a glassy slice, ticks while it holds, a deep release.
+    spellStart() {
+      tone('sine', 220, 880, 0.34, 0.22); tone('triangle', 330, 1320, 0.34, 0.14); tone('sine', 55, 110, 0.4, 0.5);
+      noise(0.36, 0.22, 'bandpass', 500, 5000, 2.5);
+    },
+    spellCut() {
+      noise(0.16, 0.7, 'highpass', 7000, 1800, 0.8); tone('sawtooth', 2600, 300, 0.14, 0.2);
+      tone('sine', 3520, 3300, 0.6, 0.12); tone('sine', 5280, 5000, 0.45, 0.06); tone('square', 140, 50, 0.08, 0.35);
+    },
+    spellTick(t) { tone('sine', 1800 + t * 1600, 2400 + t * 1800, 0.05, 0.1); noise(0.04, 0.2, 'highpass', 6000, 4000); },
+    spellBurst(hit) {
+      tone('sine', 170, 24, 1.0, hit ? 1 : 0.6); tone('sawtooth', 520, 50, 0.3, 0.3);
+      noise(0.8, hit ? 0.7 : 0.4, 'lowpass', 7000, 120, 0.7); noise(0.3, 0.35, 'bandpass', 2600, 400, 0.6);
+      tone('sine', 1760, 880, 0.5, 0.1, 0.03); tone('sine', 2640, 1320, 0.6, 0.07, 0.06);
+    },
+    mana() { tone('sine', 880, 1760, 0.09, 0.12); tone('sine', 1320, 2640, 0.12, 0.06, 0.03); },
+    manaReady() { tone('sine', 660, 660, 0.1, 0.14); tone('sine', 990, 990, 0.12, 0.14, 0.08); tone('sine', 1320, 1320, 0.22, 0.14, 0.16); },
+
     guardBreak() {
       noise(0.35, 0.6, 'highpass', 2200, 900, 0.8); tone('square', 1568, 392, 0.3, 0.14);
       tone('sine', 160, 40, 0.5, 0.8); noise(0.5, 0.4, 'lowpass', 4000, 300, 0.7);

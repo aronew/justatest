@@ -328,6 +328,29 @@ const Render = (() => {
     for (const k of rt.pickups) { c.fillStyle = '#eaffee'; c.beginPath(); c.arc(k.x, k.y, 5, 0, TAU); c.fill(); }
   }
 
+  // Mana motes, drawn on the glow layer in every mode.
+  function drawOrbs(g) {
+    for (const o of G.orbs) {
+      const r = 34 + Math.sin(o.t * 0.4) * 6;
+      g.globalAlpha = 0.9; g.drawImage(SPR.cyan, o.x - r, o.y - r, r * 2, r * 2);
+      g.globalAlpha = 1; g.drawImage(SPR.white, o.x - 9, o.y - 9, 18, 18);
+      g.globalAlpha = 0.5; g.drawImage(SPR.violet, o.x - o.vx * 1.6 - 20, o.y - o.vy * 1.6 - 20, 40, 40);
+    }
+    g.globalAlpha = 1;
+  }
+
+  function drawMana(p) {
+    const x0 = W / 2 - 104, y = 708, w = 208, k = p.mana / SPELL.max, ready = p.mana >= SPELL.cost, pop = p.manaPop;
+    c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(x0 - 2, y - 2, w + 4, 9);
+    c.fillStyle = ready ? `rgb(${COL.cyan})` : 'rgba(120,150,230,0.75)'; c.fillRect(x0, y, w * k, 5);
+    if (ready) { c.fillStyle = `rgba(255,255,255,${0.35 + 0.3 * Math.sin(G.frame * 0.18)})`; c.fillRect(x0, y, w * k, 5); }
+    c.fillStyle = 'rgba(0,0,0,0.7)'; c.fillRect(x0 + w * SPELL.cost / SPELL.max - 1, y - 2, 2, 9);
+    if (pop > 0.02) { c.globalAlpha = pop; c.drawImage(SPR.cyan, W / 2 - 150 - pop * 40, y - 26 - pop * 10, 300 + pop * 80, 56 + pop * 20); c.globalAlpha = 1; }
+    if (ready && !Input.usedTouch) plain('U  RIFT', x0 + w + 12, y + 7, 12, `rgba(${COL.cyan},${0.7 + 0.3 * Math.sin(G.frame * 0.18)})`);
+    const b = document.getElementById('spellbtn');
+    if (b && b.classList.contains('ready') !== ready) b.classList.toggle('ready', ready);
+  }
+
   // The same things again on the glow layer.
   function drawRoomGlow() {
     const rt = Tower.rt, room = Tower.room, f = G.frame, tint = TINT[room.region];
@@ -691,7 +714,7 @@ const Render = (() => {
     const rect = r => [M.x + (r.x - x0) * M.cw, M.y + (y1 - r.y - r.h) * M.ch, r.w * M.cw, r.h * M.ch];
     c.fillStyle = 'rgba(0,0,0,0.42)';
     box(M.x - 8, M.y - 8, (x1 - x0) * M.cw + 16, (y1 - y0) * M.ch + 16, 8); c.fill();
-    const TYPE = { save: '120,255,150', boss: '255,56,46', 'fast-travel': '80,225,255', reward: '255,205,90', arena: '255,138,48' };
+    const TYPE = { save: '120,255,150', boss: '255,56,46', 'fast-travel': '80,225,255', reward: '255,205,90', vault: '255,138,48' };
     const seen = new Map();
     for (const r of WORLD.rooms) {
       if (!s.visited[r.id]) continue;
@@ -774,7 +797,7 @@ const Render = (() => {
     if (Charm.has('ward')) plain(Charm.t.ward > 0 ? `WARD ${Math.ceil(Charm.t.ward / 60)}s` : 'WARD READY', W / 2, 624, 12, Charm.t.ward > 0 ? 'rgba(255,255,255,0.4)' : `rgb(${COL.purple})`, 'center');
 
     if (rt && rt.boss && rt.boss.e && !rt.boss.e.dead) drawBossBar(rt.boss.e);
-    if (rt && rt.arena && rt.arena.state === 'fight') plain(`WAVE ${rt.arena.wave + 1} / ${Tower.room.waves.length}     ${Game.remaining()} LEFT`, W / 2, 40, 14, 'rgba(255,255,255,0.75)', 'center');
+    if (rt && Tower.room.type === 'vault' && !s.arenas[Tower.room.id] && Game.remaining() > 0) plain(`VAULT GARRISON     ${Game.remaining()} LEFT`, W / 2, 40, 14, 'rgba(255,255,255,0.75)', 'center');
     if (Tower.hintT > 0) text(Tower.hint, W / 2, 596, 20, '#fff', { align: 'center', skew: 0, alpha: Math.min(1, Tower.hintT / 10) });
     if (G.callout.t > 0) {
       const t = 1 - G.callout.t / 80, sc = 1 + 1.4 * Math.pow(1 - Math.min(1, t * 5), 2);
@@ -791,6 +814,7 @@ const Render = (() => {
     if (G.hud.hurt > 0.02) { c.globalAlpha = Math.min(1, G.hud.hurt * 0.6); c.drawImage(hurtCv, 0, 0); c.globalAlpha = 1; }
     drawOffscreen();
 
+    drawMana(p);
     if (tower) drawTowerHud(p);
     else if (waves) {
       panel(W / 2, 'YOU', SKIN.player, p.damage, G.hud.pPop, p.dead);
@@ -866,8 +890,8 @@ const Render = (() => {
     const early = tower ? Object.keys(Tower.s.visited).length <= 2 : G.mode === 'training' || G.wave.n <= 1;
     if (!Input.usedTouch && !G.over && !G.choice && !(G.paused && tower) && early) {
       const lines = [
-        'MOVE  A D     JUMP  W / SPACE     DASH  SHIFT (dodges attacks)     DROP  S',
-        'J  JAB x3     K  LAUNCHER     L  SMASH (hold to charge)',
+        'MOVE  A D     JUMP  W / SPACE (kick off walls)     DASH  SHIFT     DROP  S',
+        'J  JAB x3     K  LAUNCHER     L  SMASH (hold)     U  RIFT SPELL',
         tower ? 'THROW THEM INTO WALLS, CEILINGS, SPIKES AND EACH OTHER' : 'IN THE AIR     J  SPIN     K  UP KICK     L  DIVE',
         tower ? 'T  DOJO     P  PAUSE AND CHARMS     M  MUTE' : G.mode === 'waves' ? 'T  TOWER     R  RESTART     P  PAUSE     M  MUTE' : 'T  ARENA WAVES     R  RESET DUMMY     1-4  SET DAMAGE     H  HITBOXES     M  MUTE',
       ];
@@ -916,6 +940,11 @@ const Render = (() => {
     world(c);
     drawStage();
     if (Tiles.on) drawRoomProps();
+    if (FX.dim > 0) {                      // a cast darkens the room; the fighters and the glow stay bright
+      c.save(); c.setTransform(1, 0, 0, 1, 0, 0);
+      c.fillStyle = `rgba(8,4,22,${0.72 * FX.dim})`; c.fillRect(0, 0, W, H);
+      c.restore();
+    }
     G.enemies.forEach((e, i) => { if (!e.asleep) drawShadow(e, pos[i][0], pos[i][1]); });
     if (!p.dead) drawShadow(p, px, py);
     FX.drawDust(c);
@@ -940,6 +969,7 @@ const Render = (() => {
     g.globalCompositeOperation = 'lighter';
     world(g);
     if (Tiles.on) drawRoomGlow();
+    drawOrbs(g);
     FX.drawGlow(g);
     // launched fighters burn hot at the core of their trail
     G.enemies.forEach((e, i) => {
