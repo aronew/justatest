@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Proves the built world can be played: loads the game in a headless browser and, for every
 // room, runs a movement search with the real player physics (walks, jumps, double jumps, dashes,
-// drops, wall kicks) from each door. Every other door, the door you came in by, and the room's shrine,
-// waystone, altar and boss spot must be reachable. All locks are treated as open, crumbling
+// drops, wall kicks) from each door. Every other door, the door you came in by, the room's shrine,
+// waystone, altar and boss spot, and the ground every enemy pack stands on must be reachable, and
+// there must be no place you can get into but not out of. All locks are treated as open, crumbling
 // platforms as already fallen and timed spikes as always out, so no route depends on either;
 // hidden pockets stay walled up.
 //
@@ -101,16 +102,22 @@ const ids = process.argv.slice(2).map(Number);
       const res = {};
       const marks = {};
       if (room.shrine) marks.shrine = room.shrine; if (room.waystone) marks.waystone = room.waystone; if (room.altar) marks.altar = room.altar; if (room.boss) marks.bossSpot = room.boss;
+      (room.mobs || []).forEach((m, i) => { marks['pack' + i + '@' + m.x + ',' + m.y] = [m.x, m.y]; });      // enemies must stand where you can get at them
       for (const [name, k0] of Object.entries(starts)) {
         const seen = new Set([k0]), st = [k0], got = new Set();
         while (st.length) { const k = st.pop(); for (const e of exits.get(k) || []) got.add(e); for (const o of edges.get(k) || []) if (!seen.has(o)) { seen.add(o); st.push(o); } }
         for (const [m, pos] of Object.entries(marks)) {
           const mx = (pos[0] + 0.5) * 64, my = pos[1] * 64;
-          for (const k of seen) { const n = nodes.get(k); if (Math.abs(n.x - mx) < 50 && Math.abs(n.y - my) < 90) { got.add(m); break; } }
+          for (const k of seen) { const n = nodes.get(k); if (Math.abs(n.x - mx) < (m.startsWith('pack') ? 200 : 50) && Math.abs(n.y - my) < 90) { got.add(m); break; } }
         }
         res[name] = [...got].sort();
       }
-      return { id, type: room.type, size: room.w + 'x' + room.h, nodes: nodes.size, trials, ms: Math.round(performance.now() - t0), res, want: room.doors.map(d => d.side + d.to).concat(Object.keys(marks)).sort() };
+      // places you can get into but not out of
+      const all = new Set(); for (const k0 of Object.values(starts)) { const st = [k0]; all.add(k0); while (st.length) { const k = st.pop(); for (const o of edges.get(k) || []) if (!all.has(o)) { all.add(o); st.push(o); } } }
+      const canLeave = new Set(); for (const k of all) if ((exits.get(k) || new Set()).size) canLeave.add(k);
+      for (let grew = true; grew;) { grew = false; for (const k of all) if (!canLeave.has(k)) for (const o of edges.get(k) || []) if (canLeave.has(o)) { canLeave.add(k); grew = true; break; } }
+      const stuck = [...new Set([...all].filter(k => !canLeave.has(k)).map(k => { const n = nodes.get(k); return Math.floor(n.x / 64) + ',' + Math.floor(n.y / 64); }))];
+      return { id, type: room.type, size: room.w + 'x' + room.h, nodes: nodes.size, trials, ms: Math.round(performance.now() - t0), res, stuck, want: room.doors.map(d => d.side + d.to).concat(Object.keys(marks)).sort() };
     };
   });
   const n = await pg.evaluate(() => WORLD.rooms.length);
@@ -118,13 +125,14 @@ const ids = process.argv.slice(2).map(Number);
   for (const id of (ids.length ? ids : Array.from({ length: n }, (_, i) => i))) {
     const r = await pg.evaluate(i => window.searchRoom(i), id);
     const lines = [];
+    if (r.stuck.length) { lines.push(`   CAN GET IN BUT NOT OUT at tiles ${r.stuck.slice(0, 12).join(' ')}`); bad++; }
     for (const [from, got] of Object.entries(r.res)) {
       const miss = r.want.filter(w => !got.includes(w));
       if (miss.length) { lines.push(`   from ${from}: CANNOT REACH ${miss.join(' ')}`); bad++; }
     }
     console.log(`room ${r.id} ${r.type} ${r.size}: ${r.nodes} nodes, ${r.trials} trials, ${r.ms} ms${lines.length ? '\n' + lines.join('\n') : '  ok'}`);
   }
-  console.log(bad ? `${bad} unreachable pairs` : 'every door reachable from every door');
+  console.log(bad ? `${bad} problems` : 'every door reachable from every door');
   await b.close();
   process.exit(bad ? 1 : 0);
 })();

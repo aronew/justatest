@@ -170,7 +170,7 @@ const Game = {
         p.moveHit = true;
         if (m.name === 'dive' && p.diving) {
           p.diving = false; p.diveRec = 12;
-          p.vy = -10.5; p.vx = p.facing * 2.5;
+          p.vy = -10.5; p.vx = p.facing * 2.5; p.riseGrav = 0; p.jumpHeld = false;
           p.jumps = Math.max(p.jumps, 1);
         }
       }
@@ -374,6 +374,7 @@ const Game = {
     if (p.move) endMove(p);
     p.vx = Math.cos(a) * kb * dir; p.vy = -Math.sin(a) * kb;
     p.grounded = false; p.ground = null; p.y -= 0.5;
+    p.riseGrav = 0; p.jumpHeld = false; p.kicked = false;       // whatever jump was under way is over
     p.hitstun = Math.floor(6 + kb * 2.2);
     p.launchV = kb;
     p.tumble = kb >= LAUNCH.TUMBLE_KB;

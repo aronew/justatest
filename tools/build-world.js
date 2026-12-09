@@ -182,7 +182,7 @@ if (args.prove) {
   // run the proof, roll the rooms that fail again, and repeat
   for (let round = 0; round < 12; round++) {
     const r = spawnSync(process.execPath, [path.join(__dirname, 'check-world.js')], { encoding: 'utf8', env: process.env });
-    const bad = [...new Set([...r.stdout.matchAll(/^room (\d+) .*\n(?=   from)/gm)].map(m => +m[1]))];
+    const bad = [...new Set([...r.stdout.matchAll(/^room (\d+) .*\n(?=   (?:from|CAN))/gm)].map(m => +m[1]))];
     if (r.status === 0) { console.log('proof: every door reachable from every door'); break; }
     if (!bad.length) { console.error(r.stdout.slice(-2000), r.stderr); process.exit(1); }
     console.log(`proof round ${round + 1}: rolling rooms ${bad.join(', ')} again`);

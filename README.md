@@ -106,7 +106,7 @@ blast line off-screen.
 | Candles and urns | Break them for the odd healing wisp. |
 | Crumbling platforms | Pale cracked slabs. They shake for under half a second once you land, fall, and re-form 2 seconds later. |
 | Timed spikes | Slotted blocks in floors and walls. The spikes are out for 2 seconds and in for 2; they twitch just before they come out. |
-| Hidden rooms | A dead-end wall with a faint hairline crack is false. Any attack opens it; the cache inside refills your mana and drops healing wisps. |
+| Hidden rooms | A dead-end wall with a faint hairline crack is false. The room behind it reads as solid rock until any attack opens it; the cache inside refills your mana and drops healing wisps. |
 | Courtyards | Rooms under open sky. Anything launched out of the top is gone, and you can jump as high as you like. |
 | Bosses | They do not flinch. Heavy hits fill a guard gauge; break it and they can be launched for a few seconds and take full damage. Once the bar is full, any heavy hit finishes them. |
 
@@ -183,8 +183,9 @@ node tools/check-world.js
 `--prove` needs Playwright. After building, it runs `tools/check-world.js`, which loads
 the game headless and runs a movement search with the real player physics in every room
 (walks, jumps, double jumps, dashes, drops, wall kicks), and fails if any door, shrine,
-waystone or altar cannot be reached from any door. Crumbling platforms count as already
-fallen and timed spikes as always out, so no route depends on either. A room that fails
+waystone, altar or enemy pack cannot be reached from any door, or if there is a spot you
+can get into but not out of. Crumbling platforms count as already fallen and timed spikes
+as always out, so no route depends on either. A room that fails
 is rolled again on its own random stream and the proof repeats; the rolls used are
 printed, and `--rolls 6:1,12:2` repeats them. Run the proof after any change to `PHYS`.
 `--scan` prints one line per seed (rooms, loops, how far the last region climbs, shrines

@@ -322,6 +322,7 @@ const Render = (() => {
   function drawRoomProps() {
     const rt = Tower.rt, room = Tower.room, f = G.frame;
     for (const l of rt.lamps) {
+      if (l.veil !== undefined) continue;
       const sway = Math.sin(f * 0.02 + l.seed) * 5;
       c.strokeStyle = 'rgba(0,0,0,0.6)'; c.lineWidth = 2;
       c.beginPath(); c.moveTo(l.x, l.top); c.lineTo(l.x + sway, l.y - 14); c.stroke();
@@ -329,7 +330,7 @@ const Render = (() => {
       c.fillStyle = `rgb(${COL.hot})`; c.fillRect(l.x + sway - 5, l.y - 11, 10, 21);
     }
     for (const pr of rt.props) {
-      if (!pr.alive) continue;
+      if (!pr.alive || pr.veil !== undefined) continue;
       if (pr.kind === 'candle') {
         c.fillStyle = '#2b2c37'; c.fillRect(pr.x - 7, pr.y - 5, 14, 5); c.fillRect(pr.x - 2, pr.y - 30, 4, 26);
         c.fillStyle = '#d9d2c0'; c.fillRect(pr.x - 3, pr.y - 42, 6, 13);
@@ -431,11 +432,12 @@ const Render = (() => {
       }
     }
     for (const l of rt.lamps) {
+      if (l.veil !== undefined) continue;
       const sway = Math.sin(f * 0.02 + l.seed) * 5, fl = 0.85 + 0.15 * Math.sin(f * 0.21 + l.seed * 7);
       blob(l.x + sway, l.y, 230, tint.lamp, 0.3 * fl); blob(l.x + sway, l.y, 34, 'hot', 0.9);
     }
     for (const pr of rt.props) {
-      if (!pr.alive || pr.kind !== 'candle') continue;
+      if (!pr.alive || pr.veil !== undefined || pr.kind !== 'candle') continue;
       const fl = 0.8 + 0.2 * Math.sin(f * 0.3 + pr.seed * 5);
       blob(pr.x, pr.y - 48, 90, 'orange', 0.3 * fl); blob(pr.x, pr.y - 48, 16, 'hot', 0.9);
     }
@@ -937,7 +939,7 @@ const Render = (() => {
       let y = 200;
       for (const id of s.relics) { text(RELICS[id].name, W / 2 - 14, y, 20, `rgb(${COL[RELICS[id].col]})`, { align: 'right', skew: 0 }); plain(RELICS[id].text, W / 2 + 6, y - 2, 13, 'rgba(255,255,255,0.8)'); y += 26; }
       for (const id of s.charms) { text(CHARMS[id].name, W / 2 - 14, y, 18, `rgb(${COL[CHARMS[id].col]})`, { align: 'right', skew: 0 }); plain(CHARMS[id].text, W / 2 + 6, y - 2, 13, 'rgba(255,255,255,0.8)'); y += 24; }
-      if (!s.relics.length && !s.charms.length) plain('NO CHARMS YET.  CLEAR A SEALED ARENA TO EARN ONE', W / 2, y, 14, 'rgba(255,255,255,0.6)', 'center');
+      if (!s.relics.length && !s.charms.length) plain('NO CHARMS YET.  CLEAR A VAULT TO EARN ONE', W / 2, y, 14, 'rgba(255,255,255,0.6)', 'center');
       text(Input.usedTouch ? 'PAUSE TO RESUME          RESTART  ABANDON THIS CLIMB' : 'P  RESUME          N  ABANDON THIS CLIMB AND START OVER          T  DOJO',
         W / 2, 640, 20, 'rgba(255,255,255,0.8)', { align: 'center', skew: 0 });
     } else if (G.paused) {
@@ -949,7 +951,7 @@ const Render = (() => {
     const early = tower ? Object.keys(Tower.s.visited).length <= 2 : G.mode === 'training' || G.wave.n <= 1;
     if (!Input.usedTouch && !G.over && !G.choice && !(G.paused && tower) && early) {
       const lines = [
-        'MOVE  A D     JUMP  W / SPACE (kick off walls)     DASH  SHIFT     DROP  S',
+        'MOVE  A D     JUMP  W / SPACE (hold = higher)     DASH  SHIFT     DROP  S',
         'J  JAB x3     K  LAUNCHER     L  SMASH (hold)     U  RIFT SPELL',
         tower ? 'THROW THEM INTO WALLS, CEILINGS, SPIKES AND EACH OTHER' : 'IN THE AIR     J  SPIN     K  UP KICK     L  DIVE',
         tower ? 'T  DOJO     P  PAUSE AND CHARMS     M  MUTE' : G.mode === 'waves' ? 'T  TOWER     R  RESTART     P  PAUSE     M  MUTE' : 'T  ARENA WAVES     R  RESET DUMMY     1-4  SET DAMAGE     H  HITBOXES     M  MUTE',

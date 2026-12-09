@@ -79,6 +79,7 @@ const Tower = {
 
   enter(id, at) {
     const s = this.s, room = WORLD.rooms[id], p = G.player;
+    this.hintT = 0;
     const newRegion = !this.room || this.room.region !== room.region;
     this.room = room; this.region = room.region;
     for (const e of G.enemies) Game.dropTrail(e);
@@ -98,6 +99,19 @@ const Tower = {
 
     // hidden pockets stay walled up until their wall is struck
     (room.secrets || []).forEach((sc, k) => { if (!s.open[`s${id}.${k}`]) for (const [x, y] of sc.cells) Tiles.set(x, y, T.SECRET); });
+    // ...and the pocket behind it is found now, to be filled in once the room has been dressed
+    rt.veils = {};
+    (room.secrets || []).forEach((sc, k) => {
+      if (s.open[`s${id}.${k}`]) return;
+      const cells = [], seen = new Set(), todo = [[sc.cache[0], sc.cache[1] - 1]];
+      while (todo.length && cells.length <= 60) {
+        const [x, y] = todo.pop(), i = y * Tiles.w + x;
+        if (x < 0 || y < 0 || x >= Tiles.w || y >= Tiles.h || seen.has(i) || (Tiles.g[i] !== T.AIR && Tiles.g[i] !== T.ONEWAY)) continue;
+        seen.add(i); cells.push([x, y, Tiles.g[i]]);
+        todo.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+      }
+      if (cells.length <= 60) rt.veils[k] = cells;
+    });
     // crumbling platforms (in pieces of three or four) and timed spikes
     rt.crumbs = []; rt.traps = [];
     for (let y = 0; y < Tiles.h; y++) for (let x = 0; x < Tiles.w; x++) {
@@ -110,7 +124,7 @@ const Tower = {
 
     // where the player appears
     if (p.move) endMove(p);
-    Object.assign(p, { hitstun: 0, tumble: false, rot: 0, dashT: 0, landLag: 0, grounded: false, ground: null });
+    Object.assign(p, { hitstun: 0, riseGrav: 0, jumpHeld: false, kicked: false, tumble: false, rot: 0, dashT: 0, landLag: 0, grounded: false, ground: null });
     if (at.door) {
       const d = at.door;
       if (d.side === 'L' || d.side === 'R') { p.x = d.side === 'L' ? 70 : Tiles.pw - 70; p.y = (d.ty + 4) * TILE; p.vx = at.vx || 0; p.vy = 0; p.facing = d.side === 'L' ? 1 : -1; }
@@ -144,6 +158,13 @@ const Tower = {
     for (const [lx, ly] of room.lamps) {
       const x = (lx + 0.5) * TILE, y = ly * TILE + 30, top = Tiles.ceilingAbove(x, y, 6 * TILE);
       if (top > -Infinity && !Tiles.blocked(x, y)) rt.lamps.push({ x, y, top, seed: rand(TAU) });
+    }
+    // A hidden pocket reads as solid rock, and nothing in it shows or can be struck, until its wall comes down.
+    for (const k in rt.veils) {
+      const inside = o => rt.veils[k].some(c => c[0] === Math.floor(o.x / TILE) && c[1] === Math.floor((o.y - 20) / TILE));
+      for (const o of rt.props) if (inside(o)) o.veil = +k;
+      for (const o of rt.lamps) if (inside(o)) o.veil = +k;
+      for (const [x, y] of rt.veils[k]) Tiles.set(x, y, T.SOLID);
     }
 
     // camera, map, banner
@@ -333,7 +354,7 @@ const Tower = {
     FX.playerHit(p.x, p.y - 20, -Math.PI / 2, 9, 'red');
     Sfx.hurt(9);
     const from = { x: p.x, y: p.y };
-    Object.assign(p, { x: this.safe.x, y: this.safe.y, vx: 0, vy: 0, hitstun: 0, tumble: false, rot: 0, dashT: 0, landLag: 10, invuln: 80, flash: 10, grounded: false, ground: null });
+    Object.assign(p, { x: this.safe.x, y: this.safe.y, vx: 0, vy: 0, hitstun: 0, riseGrav: 0, jumpHeld: false, kicked: false, tumble: false, rot: 0, dashT: 0, landLag: 10, invuln: 80, flash: 10, grounded: false, ground: null });
     p.px = p.x; p.py = p.y;
     G.afterStop.push(() => { FX.respawn(p.x, p.y, 'red'); FX.puff(from.x, from.y - 20, 0, -1, 30); });
   },
@@ -345,7 +366,7 @@ const Tower = {
     const s = this.s, p = G.player;
     s.dead = {};
     Charm.reset();
-    Object.assign(p, { dead: false, damage: 0, hitstun: 0, tumble: false, rot: 0, lean: 0, flash: 14, invuln: 90, dashT: 0, landLag: 0 });
+    Object.assign(p, { dead: false, damage: 0, hitstun: 0, riseGrav: 0, jumpHeld: false, kicked: false, tumble: false, rot: 0, lean: 0, flash: 14, invuln: 90, dashT: 0, landLag: 0 });
     this.room = null;
     this.enter(s.cp.room, { x: s.cp.x, y: s.cp.y });
     p.invuln = 90;
@@ -365,7 +386,7 @@ const Tower = {
       }
     }
     for (const pr of rt.props) {
-      if (!pr.alive || Math.abs(pr.x - bx) > b.hw + 16 || Math.abs(pr.y - 26 - by) > b.hh + 26) continue;
+      if (!pr.alive || pr.veil !== undefined || Math.abs(pr.x - bx) > b.hw + 16 || Math.abs(pr.y - 26 - by) > b.hh + 26) continue;
       pr.alive = false;
       FX.propBreak(pr.x, pr.y - 24, pr.kind);
       Sfx.propBreak();
@@ -396,6 +417,9 @@ const Tower = {
       const k = (this.room.secrets || []).findIndex(sc => sc.cells.some(c => c[0] === tx && c[1] === ty));
       if (k < 0 || this.s.open[`s${this.room.id}.${k}`]) return;
       for (const [x, y] of this.room.secrets[k].cells) { Tiles.set(x, y, T.AIR); FX.lockBreak((x + 0.5) * TILE, (y + 0.5) * TILE, 'yellow'); }
+      for (const [x, y, t] of this.rt.veils[k] || []) Tiles.set(x, y, t);
+      for (const o of [...this.rt.props, ...this.rt.lamps]) if (o.veil === k) delete o.veil;
+      delete this.rt.veils[k];
       this.s.open[`s${this.room.id}.${k}`] = 1;
       this.s.secrets = (this.s.secrets || 0) + 1;
       G.hitstop = Math.max(G.hitstop, 8);
