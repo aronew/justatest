@@ -71,7 +71,8 @@ a wall kick) follows the kit's movement notes.
 
 ### Kills in the tower
 
-Rooms are closed, so there are no blast lines. A tumbling enemy that meets a surface
+Rooms are closed, so there are no blast lines (except in a courtyard, where anything
+launched out of the open top is gone). A tumbling enemy that meets a surface
 dies if the impact is hard enough. The impact counts as the slower of its speed into
 the surface and what is left of the launch (which fades as it flies), so a pop-up
 followed by a fall does not kill, and a smash next to a wall kills far sooner than one
@@ -101,6 +102,10 @@ blast line off-screen.
 | Shrines (green) | Clear your damage, set your return point, and refill the rooms. |
 | Waystones (cyan) | Light two, then press down at one to travel to the other. |
 | Candles and urns | Break them for the odd healing wisp. |
+| Crumbling platforms | Pale cracked slabs. They shake for under half a second once you land, fall, and re-form 2 seconds later. |
+| Timed spikes | Slotted blocks in floors and walls. The spikes are out for 2 seconds and in for 2; they twitch just before they come out. |
+| Hidden rooms | A dead-end wall with a faint hairline crack is false. Any attack opens it; the cache inside refills your mana and drops healing wisps. |
+| Courtyards | Rooms under open sky. Anything launched out of the top is gone, and you can jump as high as you like. |
 | Bosses | They do not flinch. Heavy hits fill a guard gauge; break it and they can be launched for a few seconds and take full damage. Once the bar is full, any heavy hit finishes them. |
 
 Relics come from bosses: **Sky Step** (a third jump) and **Stormcall** (a full-charge
@@ -126,6 +131,10 @@ two that change the rules for walls and for enemies thrown into each other.
 Tower enemies stand guard or patrol until they see you, then alert their pack. Only a
 few attack at once; the rest hang back.
 
+The wind-ups and cooldowns come from the kit's enemy tables. The kit counts in 30 Hz
+ticks for a hero that runs slower than this one, so one kit tick is 1.43 frames here
+(2 frames per tick, divided by the 1.4 times faster run speed).
+
 ## The world is generated
 
 `src/world-data.js` is built by `tools/build-world.js` in two steps.
@@ -136,19 +145,29 @@ few attack at once; the rest hang back.
    travel near the entry, relic-locked doors and a backtracking pocket. The tool retunes
    it slightly: region 1 runs along the ground with rooms up to two chunks tall, later
    regions climb, rooms are capped at 8 chunks and boss rooms are 3 x 1 halls.
-2. `tools/rooms.js` cuts each room out of solid stone, following the kit's level-design
-   notes: a hall per chunk with a two-tile floor and a thick frame, side doors four
-   tiles tall on a flat apron, hatches four tiles wide, vaulted corners, lintels between
-   bays, plinths, wall steps, hanging masses, low crypt passages, spike strips no wider
-   than a jump, and one-way platforms for a minority of the ledges. Chunks stacked in
-   one room are joined by a rung shaft (a chimney four or five tiles wide, which also
-   takes wall kicks), a stairwell against a wall, or an open well with stepped
-   platforms. No step of any climb rises more than three tiles. Enemy packs use the
-   kit's measured pack sizes and enemy mix; where the kit has arena gates, this game
-   has guarded vaults.
+2. `tools/rooms.js` cuts each room out of solid stone, to the shape the kit's
+   level-design notes measure:
+   - every storey gets a floor walk and a ceiling walk. Floors run flat for a few tiles
+     and then change level, mostly by one tile on 1:2 stairs, sometimes by a ledge with a
+     one-way lip. Ceilings alternate between low corridors (4 or 5 tiles of clearance) and
+     vaulted chambers. A room is an open hall, a warren of passages, or a mix;
+   - side doors are four tiles tall on a flat apron whose height both rooms agree on;
+     hatches are four tiles wide;
+   - chambers hold terraces with one sheer side, twin piers bridged by a one-way,
+     floating slabs, wall lips and hanging pillars. One-way platforms mostly bridge a gap
+     between two solids or hang off one wall, as they do in the kit's measurements;
+   - storeys are joined by a chimney (4 or 5 wide, rungs every 3 tiles, walls close
+     enough to kick up), a wider well, or an atrium that turns two storeys into one hall;
+   - rooms with nothing built over them may be courtyards, open to the sky;
+   - spikes (single tiles and short lines, flush or in a sunken pit), crumbling 3 x 1
+     platforms, timed spikes and hidden pockets are shared out over the rooms at about
+     the kit's measured rates;
+   - enemy packs hold 1 to 5 (mostly 1 to 3), stand on flat ground, never within 7 tiles
+     of a door, and four in ten wait in ambush. Where the kit has arena gates, this game
+     has guarded vaults.
 
 ```bash
-node tools/build-world.js --kit <path to the kit's skill folder> --seed 26
+node tools/build-world.js --kit <path to the kit's skill folder> --seed 26 --prove
 ```
 
 ```bash
@@ -159,12 +178,15 @@ node tools/build-world.js --kit <path to the kit's skill folder> --seed 1 --scan
 node tools/check-world.js
 ```
 
-The second command prints one line per seed (rooms, loops, how far the last region
-climbs, shrines per region) to pick a seed by. The third needs Playwright: it loads the
-game headless and runs a movement search with the real player physics in every room
+`--prove` needs Playwright. After building, it runs `tools/check-world.js`, which loads
+the game headless and runs a movement search with the real player physics in every room
 (walks, jumps, double jumps, dashes, drops, wall kicks), and fails if any door, shrine,
-waystone or altar cannot be reached from any door. Run it after every rebuild and after
-any change to `PHYS`. A new seed makes a new tower and discards saved progress.
+waystone or altar cannot be reached from any door. Crumbling platforms count as already
+fallen and timed spikes as always out, so no route depends on either. A room that fails
+is rolled again on its own random stream and the proof repeats; the rolls used are
+printed, and `--rolls 6:1,12:2` repeats them. Run the proof after any change to `PHYS`.
+`--scan` prints one line per seed (rooms, loops, how far the last region climbs, shrines
+per region) to pick a seed by. A rebuilt tower discards saved progress.
 
 ## Layout
 

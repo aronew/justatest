@@ -2,7 +2,9 @@
 // Proves the built world can be played: loads the game in a headless browser and, for every
 // room, runs a movement search with the real player physics (walks, jumps, double jumps, dashes,
 // drops, wall kicks) from each door. Every other door, the door you came in by, and the room's shrine,
-// waystone, altar and boss spot must be reachable. All locks are treated as open.
+// waystone, altar and boss spot must be reachable. All locks are treated as open, crumbling
+// platforms as already fallen and timed spikes as always out, so no route depends on either;
+// hidden pockets stay walled up.
 //
 //   node tools/check-world.js            every room
 //   node tools/check-world.js 3 5 17     only these rooms
@@ -25,6 +27,8 @@ const ids = process.argv.slice(2).map(Number);
     let exitDoor = null, spiked = false;
     Tw.travel = d => { exitDoor = d; };
     Tw.spikeHit = () => { spiked = true; };
+    Tw.trapPhase = () => 60;
+    const strip = () => { for (const cr of Tw.rt.crumbs) for (let i = 0; i < cr.n; i++) Tiles.set(cr.x + i, cr.y, T.AIR); Tw.rt.crumbs = []; };
     const ACT = ['left', 'right', 'down', 'jump', 'dash'];
     const JUMPS = [[0], [0, 22], [0, 38], [0, 9], [], [0, 30]];
     const scripts = [];
@@ -48,13 +52,13 @@ const ids = process.argv.slice(2).map(Number);
     };
     window.searchRoom = id => {
       const room = WORLD.rooms[id], t0 = performance.now();
-      Tw.room = null; Tw.enter(id, { x: 100, y: 100 });
+      Tw.room = null; Tw.enter(id, { x: 100, y: 100 }); strip();
       Tw.rt.altar = null; Tw.rt.boss = null; Tw.rt.spawners = [];
       const nodes = new Map(), edges = new Map(), exits = new Map(), queue = [];
       const add = () => { const k = key(); if (!nodes.has(k)) { nodes.set(k, { x: p.x, y: p.y }); queue.push(k); } return k; };
       const starts = {};
       for (const d of room.doors) {
-        Tw.enter(id, { door: d, vx: 0, vy: 0 }); Tw.rt.altar = null; Tw.rt.boss = null; Tw.rt.spawners = [];
+        Tw.enter(id, { door: d, vx: 0, vy: 0 }); strip(); Tw.rt.altar = null; Tw.rt.boss = null; Tw.rt.spawners = [];
         Input.clearAll(); exitDoor = null;
         for (let i = 0; i < 90 && !(p.grounded && i > 5); i++) Game.step();
         starts[d.side + d.to] = add();

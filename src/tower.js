@@ -13,7 +13,7 @@ const RELICS = {
   skystep: { name: 'SKY STEP', text: 'A THIRD JUMP. EMBER SEALS NOW BREAK UNDER YOUR BLOWS', col: 'orange' },
   stormcall: { name: 'STORMCALL', text: 'A FULL-CHARGE SMASH THROWS A SHOCKWAVE. STORM SEALS BREAK', col: 'cyan' },
 };
-const SAVE_KEY = 'hitlab.tower.v2';
+const SAVE_KEY = 'hitlab.tower.v3';
 
 const Tower = {
   s: null, room: null, rt: null, region: 0,
@@ -21,7 +21,7 @@ const Tower = {
 
   // ---- saved state -------------------------------------------------------
   fresh() {
-    return { seed: WORLD.seed, cp: null, visited: {}, dead: {}, arenas: {}, bosses: {}, open: {}, taken: {}, ways: {}, charms: [], relics: [], deaths: 0, kos: 0, won: false };
+    return { seed: WORLD.seed, cp: null, visited: {}, dead: {}, arenas: {}, bosses: {}, open: {}, taken: {}, ways: {}, charms: [], relics: [], deaths: 0, kos: 0, secrets: 0, won: false };
   },
   read() {
     try { const j = JSON.parse(localStorage.getItem(SAVE_KEY)); if (j && j.seed === WORLD.seed) return Object.assign(this.fresh(), j); } catch (e) { /* no storage */ }
@@ -96,6 +96,18 @@ const Tower = {
       else this.capFloorDoor(d);
     }
 
+    // hidden pockets stay walled up until their wall is struck
+    (room.secrets || []).forEach((sc, k) => { if (!s.open[`s${id}.${k}`]) for (const [x, y] of sc.cells) Tiles.set(x, y, T.SECRET); });
+    // crumbling platforms (in pieces of three or four) and timed spikes
+    rt.crumbs = []; rt.traps = [];
+    for (let y = 0; y < Tiles.h; y++) for (let x = 0; x < Tiles.w; x++) {
+      const t = Tiles.g[y * Tiles.w + x];
+      if (t === T.TRAP) rt.traps.push([x, y]);
+      if (t !== T.CRUMB || (x > 0 && Tiles.g[y * Tiles.w + x - 1] === T.CRUMB)) continue;
+      let n = 1; while (x + n < Tiles.w && Tiles.g[y * Tiles.w + x + n] === T.CRUMB) n++;
+      for (let i = 0; i < n; i += 3) { const len = n - i < 6 ? n - i : 3; rt.crumbs.push({ x: x + i, y, n: len, state: 0, t: 0 }); if (len > 3) break; }
+    }
+
     // where the player appears
     if (p.move) endMove(p);
     Object.assign(p, { hitstun: 0, tumble: false, rot: 0, dashT: 0, landLag: 0, grounded: false, ground: null });
@@ -124,6 +136,7 @@ const Tower = {
       // a vault's charms are offered once its garrison has been beaten, and stay until taken
       if (room.type === 'vault' && s.arenas[id] && !s.taken['a' + id]) this.placeAltar('charms', 'a' + id);
     }
+    (room.secrets || []).forEach((sc, k) => { if (!s.taken[`c${id}.${k}`]) rt.props.push({ x: (sc.cache[0] + 0.5) * TILE, y: sc.cache[1] * TILE, kind: 'cache', key: `c${id}.${k}`, alive: true, seed: rand(TAU) }); });
     for (const pr of room.props) {
       const x = (pr.x + 0.5) * TILE, y = Tiles.groundBelow(x, pr.y * TILE - 40, 240);
       if (y !== null && Tiles.at(pr.x, Math.floor(y / TILE)) !== T.SPIKE) rt.props.push({ x, y, kind: pr.kind, alive: true, seed: rand(TAU) });
@@ -140,6 +153,7 @@ const Tower = {
     const first = !s.visited[id];
     s.visited[id] = 1;
     if (newRegion && first) Game.setBanner(REGIONS[room.region].name, REGIONS[room.region].sub, 170);
+    else if (room.sky && !s.skySeen && room.mobs.length) { s.skySeen = 1; this.say('NO ROOF HERE.  LAUNCH THEM HIGH ENOUGH AND THE SKY TAKES THEM', 260); }
     this.save();
   },
 
@@ -241,7 +255,7 @@ const Tower = {
   bounds(e) {
     const pw = Tiles.pw, ph = Tiles.ph;
     if (e.x > -40 && e.x < pw + 40 && e.y > -30 && e.y - e.h < ph + 30) {
-      if (onSpikes(e)) {
+      if (onSpikes(e) || (this.trapsOut() && this.nearTrap(e))) {
         if (e.hitstun > 0 || e.state === 'down' || e.damage >= 40 || e.finish) Game.koEnemy(e, { x: e.x, y: e.y, ang: -Math.PI / 2 });
         else { e.damage += 25; Game.launch(e, rand(-3, 3), -11, 9, randSign()); FX.splat(e.x, e.y, -Math.PI / 2, 10, 'red'); Sfx.splat(9); }
       }
@@ -275,7 +289,9 @@ const Tower = {
   playerMoved(p) {
     if (p.dead || !this.rt) return;
     if (onSpikes(p)) { this.spikeHit(p); return; }
-    if (p.grounded && p.hitstun <= 0 && p.ground && !p.ground.soft) { if (++this.safeT > 10) this.safe = { x: p.x, y: p.y }; }
+    const byTrap = this.rt.traps.length > 0 && this.nearTrap(p);
+    if (byTrap && p.invuln <= 0 && this.trapsOut()) { this.spikeHit(p); return; }
+    if (p.grounded && p.hitstun <= 0 && p.ground && !p.ground.soft && !byTrap) { if (++this.safeT > 10) this.safe = { x: p.x, y: p.y }; }
     else this.safeT = 0;
 
     const pw = Tiles.pw, ph = Tiles.ph, doors = this.room.doors.filter(d => !d.locked);
@@ -288,12 +304,24 @@ const Tower = {
     else if (p.y < 3.6 * TILE && p.vy < -0.5) exit = doors.find(d => d.side === 'U' && p.x > d.tx * TILE && p.x < (d.tx + 4) * TILE);
     if (exit) { this.travel(exit, p); return; }
     // Out of the room with no door to take (a sealed gate, or a bug): put the player back.
-    if (p.x < -20 || p.x > pw + 20 || p.y > ph + 120 || p.y < -200) { p.x = this.safe.x; p.y = this.safe.y; p.vx = p.vy = 0; p.px = p.x; p.py = p.y; }
+    if (p.x < -20 || p.x > pw + 20 || p.y > ph + 120 || p.y < (this.room.sky ? -4000 : -200)) { p.x = this.safe.x; p.y = this.safe.y; p.vx = p.vy = 0; p.px = p.x; p.py = p.y; }
   },
   travel(d, p) {
     const to = WORLD.rooms[d.to], back = to.doors.find(o => o.to === this.room.id);
     Sfx.door();
     this.enter(to.id, { door: back, vx: p.vx, vy: p.vy });
+  },
+  // Timed spikes: out for two seconds, in for two (the kit's measured rhythm), in step across the room.
+  trapPhase() { return this.rt.t % 240; },
+  trapsOut() { return this.rt.traps.length > 0 && this.trapPhase() < 120; },
+  // 0 while drawn in, a twitch of warning just before they come out, 1 when out
+  trapReach() { const ph = this.trapPhase(); return ph < 120 ? Math.min(1, (ph + 1) / 4) : ph >= 204 ? 0.22 + 0.06 * Math.sin(ph * 0.9) : Math.max(0, 1 - (ph - 120) / 8); },
+  // Is this fighter standing on, pressed against or under a timed-spike block?
+  nearTrap(f) {
+    const at = (x, y) => Tiles.at(Math.floor(x / TILE), Math.floor(y / TILE)) === T.TRAP;
+    if (f.grounded && (at(f.x - f.hw * 0.6, f.y + 2) || at(f.x + f.hw * 0.6, f.y + 2))) return true;
+    for (let y = f.y - f.h + 8; y < f.y - 6; y += 28) if (at(f.x - f.hw - 10, y) || at(f.x + f.hw + 10, y)) return true;
+    return at(f.x, f.y - f.h - 10);
   },
   spikeHit(p) {
     // knocked onto spikes while already hurt: that is a death, as it is for them
@@ -341,6 +369,15 @@ const Tower = {
       pr.alive = false;
       FX.propBreak(pr.x, pr.y - 24, pr.kind);
       Sfx.propBreak();
+      if (pr.kind === 'cache') {
+        // a hidden cache: a burst of healing wisps and a full spell bar
+        this.s.taken[pr.key] = 1;
+        for (let i = 0; i < 6; i++) rt.pickups.push({ kind: 'wisp', x: pr.x, y: pr.y - 30, vx: rand(-4, 4), vy: rand(-7, -3), t: -i * 3 });
+        gainMana(p, SPELL.max);
+        FX.pickup(pr.x, pr.y - 40, 'yellow', 1); Sfx.pickup();
+        this.save();
+        continue;
+      }
       if (Math.random() < (p.damage > 30 ? 0.4 : 0.15)) rt.pickups.push({ kind: 'wisp', x: pr.x, y: pr.y - 30, vx: rand(-2, 2), vy: -5, t: 0 });
     }
     for (const s of G.shots) {
@@ -355,7 +392,19 @@ const Tower = {
   },
   strikeLock(tx, ty, p) {
     const d = this.room.doors.find(o => o.locked && o.cells.some(c => c[0] === tx && c[1] === ty));
-    if (!d) return;
+    if (!d) {
+      const k = (this.room.secrets || []).findIndex(sc => sc.cells.some(c => c[0] === tx && c[1] === ty));
+      if (k < 0 || this.s.open[`s${this.room.id}.${k}`]) return;
+      for (const [x, y] of this.room.secrets[k].cells) { Tiles.set(x, y, T.AIR); FX.lockBreak((x + 0.5) * TILE, (y + 0.5) * TILE, 'yellow'); }
+      this.s.open[`s${this.room.id}.${k}`] = 1;
+      this.s.secrets = (this.s.secrets || 0) + 1;
+      G.hitstop = Math.max(G.hitstop, 8);
+      FX.shake(0.5); Sfx.breakWall();
+      Game.setBanner('HIDDEN ROOM', `${this.s.secrets} OF ${WORLD.rooms.reduce((n, r) => n + (r.secrets || []).length, 0)} FOUND`, 130);
+      p.moveHit = true;
+      this.save();
+      return;
+    }
     const cx = (tx + 0.5) * TILE, cy = (ty + 0.5) * TILE;
     if (d.lock.startsWith('seal')) {
       const relic = d.lock.slice(5);
@@ -532,6 +581,31 @@ const Tower = {
     Charm.tick(p);
     this.updateShots(p);
     if (rt.boss) this.updateBoss(p);
+
+    // crumbling platforms: a moment after anything stands on one it falls away, and it is back two seconds later
+    for (const cr of rt.crumbs) {
+      if (cr.state === 0) {
+        const on = f => f.grounded && Math.abs(f.y - cr.y * TILE) < 3 && f.x > cr.x * TILE - f.hw && f.x < (cr.x + cr.n) * TILE + f.hw;
+        if ((!p.dead && on(p)) || G.enemies.some(on)) { cr.state = 1; cr.t = 26; Sfx.propBreak(); }
+      } else if (--cr.t <= 0) {
+        const cx = (cr.x + cr.n / 2) * TILE, cy = cr.y * TILE + 10;
+        if (cr.state === 1) {
+          for (let i = 0; i < cr.n; i++) Tiles.set(cr.x + i, cr.y, T.AIR);
+          cr.state = 2; cr.t = 120;
+          for (let i = 0; i < cr.n * 2; i++) FX.puff(cr.x * TILE + rand(0, cr.n * TILE), cy, rand(-1, 1), rand(0.5, 2.5), rand(12, 22));
+          FX.sparkBurst(cx, cy, Math.PI / 2, 1.2, 8, 2, 7, { cols: ['white'], grav: 0.4 });
+          Sfx.land(9);
+        } else {
+          for (let i = 0; i < cr.n; i++) Tiles.set(cr.x + i, cr.y, T.CRUMB);
+          cr.state = 0;
+          FX.ring(cx, cy, 10, cr.n * 30, { w: 4, col: 'white', life: 10, sy: 0.3 });
+        }
+      }
+    }
+    if (rt.traps.length && this.trapPhase() === 0 && rt.t > 1) {
+      const [c0, c1, r0, r1] = [p.x - 900, p.x + 900, p.y - 600, p.y + 600];
+      if (rt.traps.some(([x, y]) => x * TILE > c0 && x * TILE < c1 && y * TILE > r0 && y * TILE < r1)) Sfx.clank();
+    }
 
     for (const sp of rt.spawners) {
       if (!sp.armed || p.dead) continue;

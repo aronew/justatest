@@ -7,7 +7,7 @@ const Input = (() => {
   const held = {};
   const buf = { jump: 0, atk: 0, launch: 0, smash: 0, dash: 0, down: 0, spell: 0 };
   const src = { key: {}, pad: {}, touch: {} };
-  const BUFFER_FRAMES = 8;
+  const BUFFER_FRAMES = 10;             // the kit keeps a weapon press for 7 of its ticks: 10 frames at this game's pace
   for (const a of ACTIONS) held[a] = false;
 
   const KEYMAP = {

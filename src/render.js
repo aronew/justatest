@@ -90,6 +90,22 @@ const Render = (() => {
 
   function drawBackdrop() {
     c.setTransform(1, 0, 0, 1, 0, 0);
+    if (Tiles.on && Tower.room.sky) {
+      // a courtyard: night sky, a low moon, and the tower's far walls against it
+      const sk = c.createLinearGradient(0, 0, 0, H);
+      sk.addColorStop(0, '#0a0c18'); sk.addColorStop(0.6, '#1b2036'); sk.addColorStop(1, '#2c2a3a');
+      c.fillStyle = sk; c.fillRect(0, 0, W, H);
+      const mx = W * 0.72 - G.cam.x * 0.02, my = 150 - G.cam.y * 0.02;
+      c.fillStyle = 'rgba(214,220,255,0.06)'; c.beginPath(); c.arc(mx, my, 150, 0, TAU); c.fill();
+      c.fillStyle = 'rgba(214,220,255,0.1)'; c.beginPath(); c.arc(mx, my, 84, 0, TAU); c.fill();
+      c.fillStyle = '#d9dcef'; c.beginPath(); c.arc(mx, my, 46, 0, TAU); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.7)';
+      for (let i = 0; i < 70; i++) { const tw = 0.5 + 0.5 * Math.sin(G.frame * 0.03 + i * 2.4); c.globalAlpha = 0.25 + 0.5 * tw * hash(i, 3, 1); c.fillRect(hash(i, 1, 1) * W, hash(i, 2, 1) * H * 0.8, 2, 2); }
+      c.globalAlpha = 1;
+      world(c, 0.3);
+      for (const p of PILLARS) { c.fillStyle = `rgba(${10 + 6 * p.shade | 0},${11 + 6 * p.shade | 0},${20 + 8 * p.shade | 0},0.92)`; c.fillRect(p.x, 900 - p.h, p.w * 1.6, p.h + 900); c.fillRect(p.x - 8, 900 - p.h - 14, p.w * 1.6 + 16, 14); }
+      return;
+    }
     if (Tiles.on) {
       // far columns and beams, kept faint so they never read as walls
       c.drawImage(TINT[Tower.room.region].bg, 0, 0);
@@ -124,7 +140,8 @@ const Render = (() => {
     const M = 1400, pw = Tiles.pw, ph = Tiles.ph;
     c.fillStyle = fill;
     c.fillRect(-M, -M, M, ph + 2 * M); c.fillRect(pw, -M, M, ph + 2 * M);
-    c.fillRect(0, -M, pw, M); c.fillRect(0, ph, pw, M);
+    if (!Tower.room.sky) c.fillRect(0, -M, pw, M);
+    c.fillRect(0, ph, pw, M);
     c.fillStyle = dark;
     for (const d of Tower.room.doors) {
       if (d.side === 'L') c.fillRect(-M, d.ty * TILE, M, 4 * TILE);
@@ -136,7 +153,7 @@ const Render = (() => {
   function buildEdges() {
     Tiles.build();
     const sides = [], unders = [], w = Tiles.w, h = Tiles.h;
-    const wall = (x, y) => { const t = Tiles.g[y * w + x]; return t === T.SOLID || t === T.SECRET; };
+    const wall = (x, y) => { const t = Tiles.g[y * w + x]; return t === T.SOLID || t === T.SECRET || t === T.TRAP; };
     const open = (x, y) => x >= 0 && y >= 0 && x < w && y < h && Tiles.top(x, y) === null;
     for (let x = 0; x < w; x++) for (const d of [-1, 1]) {
       for (let y = 0; y < h; y++) {
@@ -166,7 +183,7 @@ const Render = (() => {
       for (const r of Tiles.runs) {
         if (r.y < r0 || r.y > r1 || r.x1 < c0 || r.x0 > c1) continue;
         const x = r.x0 * TILE, y = r.y * TILE, w = (r.x1 - r.x0 + 1) * TILE;
-        if (r.t === T.ONEWAY) c.fillRect(x, y, w, 6);
+        if (r.t === T.ONEWAY || r.t === T.CRUMB) c.fillRect(x, y, w, r.t === T.CRUMB ? 16 : 6);
         else if (r.t === T.HALF) c.fillRect(x, y + 32, w, 32);
         else if (r.t === T.SPIKE) c.fillRect(x, y + 44, w, 20);
         else c.fillRect(x, y, w, TILE);
@@ -184,6 +201,20 @@ const Render = (() => {
           c.fillStyle = tint.lit; c.fillRect(x, y, w, 2);
           c.fillStyle = 'rgba(0,0,0,0.3)';
           for (let px = x + TILE; px < x + w; px += TILE) c.fillRect(px - 1, y + 2, 2, 10);
+          break;
+        }
+        case T.CRUMB: {
+          // a cracked slab; it shudders once something has stood on it
+          for (const cr of Tower.rt.crumbs) {
+            if (cr.y !== r.y || cr.x < r.x0 || cr.x > r.x1 || cr.state === 2) continue;
+            const px = cr.x * TILE + (cr.state === 1 ? Math.sin(G.frame * 1.9 + cr.x) * 3 : 0), py = y + (cr.state === 1 ? Math.cos(G.frame * 2.3 + cr.x) * 2 : 0), pw = cr.n * TILE;
+            c.fillStyle = '#4a4b58'; c.fillRect(px + 2, py, pw - 4, 18);
+            c.fillStyle = '#2a2b34'; c.fillRect(px + 2, py + 13, pw - 4, 5);
+            c.fillStyle = tint.lit; c.fillRect(px + 2, py, pw - 4, 2);
+            c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = 2; c.beginPath();
+            for (let i = 0; i < cr.n; i++) { const qx = px + i * TILE + 14 + hash(cr.x + i, cr.y, 1) * 30; c.moveTo(qx, py + 2); c.lineTo(qx + 7, py + 9); c.lineTo(qx - 3, py + 17); }
+            c.stroke();
+          }
           break;
         }
         case T.HALF:
@@ -212,7 +243,7 @@ const Render = (() => {
         }
         default: {
           c.fillStyle = tint.pat; c.fillRect(x, y, w, TILE);
-          for (let tx = r.x0; tx <= r.x1 && r.t !== T.SOLID; tx++) drawLockTile(r.t, tx, r.y);
+          for (let tx = r.x0; tx <= r.x1 && r.t !== T.SOLID && r.t !== T.TRAP; tx++) drawLockTile(r.t, tx, r.y);
         }
       }
     }
@@ -225,6 +256,27 @@ const Render = (() => {
       const x = t.x0 * TILE, w = (t.x1 - t.x0 + 1) * TILE;
       c.fillStyle = tint.band; c.fillRect(x, t.y * TILE + 2, w, 7);
       c.fillStyle = tint.lit; c.fillRect(x, t.y * TILE, w, 2);
+    }
+    if (Tower.rt.traps.length) drawTraps();
+  }
+  // Timed spikes: slotted blocks whose open faces sprout spikes.
+  function drawTraps() {
+    const reach = Tower.trapReach(), [c0, c1, r0, r1] = viewTiles();
+    for (const [tx, ty] of Tower.rt.traps) {
+      if (tx < c0 || tx > c1 || ty < r0 || ty > r1) continue;
+      const x = tx * TILE, y = ty * TILE;
+      for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) {
+        if (Tiles.top(tx + dx, ty + dy) !== null || tx + dx < 0 || tx + dx >= Tiles.w) continue;
+        c.save(); c.translate(x + 32, y + 32); c.rotate(dx ? dx * Math.PI / 2 : dy > 0 ? Math.PI : 0);
+        c.fillStyle = '#101016'; c.fillRect(-28, -32, 56, 5);
+        if (reach > 0) for (let i = -24; i < 24; i += 16) {
+          const len = 30 * reach;
+          c.fillStyle = '#9a9eb0'; c.beginPath(); c.moveTo(i, -30); c.lineTo(i + 8, -30 - len); c.lineTo(i + 16, -30); c.closePath(); c.fill();
+          c.fillStyle = '#4b4e5d'; c.beginPath(); c.moveTo(i + 8, -30 - len); c.lineTo(i + 16, -30); c.lineTo(i + 8, -30); c.closePath(); c.fill();
+          if (reach >= 1) { c.fillStyle = '#ff5a4a'; c.fillRect(i + 7, -30 - len, 2, 6); }
+        }
+        c.restore();
+      }
     }
   }
   // Cracked walls, hidden walls and relic seals, drawn over the masonry.
@@ -283,6 +335,11 @@ const Render = (() => {
         c.fillStyle = '#d9d2c0'; c.fillRect(pr.x - 3, pr.y - 42, 6, 13);
         c.fillStyle = `rgb(${COL.hot})`;
         c.beginPath(); c.ellipse(pr.x, pr.y - 48 + Math.sin(f * 0.3 + pr.seed), 3, 6, 0, 0, TAU); c.fill();
+      } else if (pr.kind === 'cache') {
+        c.fillStyle = '#3a2f24'; c.fillRect(pr.x - 22, pr.y - 26, 44, 26);
+        c.fillStyle = '#54432f'; c.fillRect(pr.x - 24, pr.y - 34, 48, 10);
+        c.fillStyle = `rgb(${COL.yellow})`; c.fillRect(pr.x - 24, pr.y - 26, 48, 3); c.fillRect(pr.x - 4, pr.y - 28, 8, 9);
+        c.fillStyle = 'rgba(255,255,255,0.25)'; c.fillRect(pr.x - 24, pr.y - 34, 48, 2);
       } else {
         c.fillStyle = '#343644';
         c.beginPath(); c.ellipse(pr.x, pr.y - 17, 15, 17, 0, 0, TAU); c.fill();
@@ -366,6 +423,8 @@ const Render = (() => {
       for (let tx = r.x0; tx <= r.x1; tx++) {
         const x = (tx + 0.5) * TILE, y = (r.y + 0.5) * TILE;
         if (r.t === T.SPIKE) blob(x, y - 14, 46, 'red', 0.2);
+        else if (r.t === T.TRAP) { if (Tower.trapsOut()) blob(x, y, 70, 'red', 0.22); }
+        else if (r.t === T.CRUMB) continue;
         else if (r.t === T.CRACK) blob(x, y, 60, 'orange', 0.2 + 0.08 * Math.sin(f * 0.09 + tx + r.y));
         else if (r.t === T.GATE) blob(x, y, 62, 'red', 0.42 + 0.1 * Math.sin(f * 0.2 + r.y));
         else if (r.t === T.SEAL) blob(x, y, 66, Tower.sealCol(tx, r.y), 0.36 + 0.12 * Math.sin(f * 0.06 + tx + r.y));
@@ -784,7 +843,7 @@ const Render = (() => {
   function drawTowerHud(p) {
     const s = Tower.s, rt = Tower.rt, R = REGIONS[Tower.region];
     text(R.name, 28, 46, 30, '#fff', { alpha: 0.95 });
-    plain(`${s.kos} KOs     ${s.deaths} FALLS     ${s.charms.length} CHARMS${s.won ? '     TOWER CLEARED' : ''}`, 28, 70, 13, 'rgba(255,255,255,0.65)');
+    plain(`${s.kos} KOs     ${s.deaths} FALLS     ${s.charms.length} CHARMS${s.secrets ? `     ${s.secrets} HIDDEN` : ''}${s.won ? '     TOWER CLEARED' : ''}`, 28, 70, 13, 'rgba(255,255,255,0.65)');
     drawMinimap();
 
     panel(W / 2, 'YOU', SKIN.player, p.damage, G.hud.pPop, p.dead);

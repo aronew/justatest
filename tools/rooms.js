@@ -1,20 +1,38 @@
 'use strict';
-// Room builder for the tower. Rooms are cut out of solid stone, the way the kit's level
-// notes describe its reference: a hall per chunk (24 x 13 tiles) with a two-tile floor and a
-// thick frame, bays divided by hanging lintels, vaulted corners, plinths and wall steps,
-// spike pits no wider than a jump, and one-way platforms for about a fifth of the ledges.
-// Chunks stacked in one room are joined through the slab between them by a rung shaft
-// (a 4 or 5 wide chimney with one-way rungs, which also takes wall kicks), a stairwell
-// against a wall, or an open well with stepped platforms. Every climb rises 3 tiles a step
-// or less, so the double jump is never needed just to pass, and tools/check-world.js proves
-// the result with the game's own physics.
+// Room builder for the tower. Rooms are cut out of solid stone to the shape the kit's level
+// notes measure in its reference:
 //
-// Rows are top-down strings: '#' solid, '.' air, '=' one-way, '^' spikes.
+//   - every storey (a row of 24 x 13 chunks) gets a floor walk and a ceiling walk. Floors run
+//     flat for a few tiles and then change level, mostly by one tile, on 1:2 stairs (a half
+//     tile, then a full one); bigger changes are ledges, with a one-way lip where a single
+//     jump would not do. Ceilings alternate between low corridors (4 or 5 tiles of clearance,
+//     the commonest in the reference) and vaulted chambers;
+//   - side doors are 4 tall and sit on a flat apron whose height is agreed with the room on
+//     the other side; ceiling and floor doors are 4 wide;
+//   - chambers hold solid terraces with one sheer side, twin piers bridged by a one-way,
+//     floating slabs, wall lips and hanging pillars. Two thirds of the reference's one-ways
+//     bridge a gap between two solids and a quarter hang off one wall, so that is how they
+//     are placed here; hardly any float free;
+//   - storeys are joined through the slab between them by a chimney (4 or 5 wide, one-way
+//     rungs every 3 tiles, walls close enough to kick up) or a wider well with alternating lips;
+//   - spikes come as single tiles and short lines, flush or in a sunken pit, in under half of
+//     the rooms; some rooms have crumbling 3 x 1 platforms across a wide pit or up to a slab,
+//     some have timed spikes in a floor or on a sheer wall, and about half of the plain rooms
+//     hide a small pocket behind a breakable wall;
+//   - a room with nothing built over it may be a courtyard: its top storey has no roof, the
+//     passages there run through low buildings with flat roofs, and the sky is a way out for
+//     anything launched hard enough;
+//   - packs hold 1 to 5 (mostly 1 to 3), stand on flat ground and never within 7 tiles of a door.
+//
+// tools/check-world.js proves each room with the game's own physics; build-world.js re-rolls
+// the ones that fail.
+//
+// Rows are top-down strings: '#' solid, '.' air, '=' one-way, '^' spikes, '/' '\' half steps,
+// 'c' crumbling platform, 't' timed spikes.
 
 const CW = 24, CH = 13;
-const FLOOR = 11;                       // local row of the floor's top tile in every chunk
-const DOOR_TOP = 7;                     // side doors open local rows 7..10
 const DOOR_X = 10;                      // ceiling and floor doors open local columns 10..13
+const FLOOR_HI = 7, FLOOR_LO = 11;      // local rows a storey's floor top may take
 
 function buildRoom(wr, rnd, opt) {
   const w = wr.w, h = wr.h, TW = w * CW, TH = h * CH;
@@ -25,239 +43,465 @@ function buildRoom(wr, rnd, opt) {
   const get = (x, y) => (inb(x, y) ? g[y][x] : '#');
   const set = (x, y, c) => { if (inb(x, y)) g[y][x] = c; };
   const fill = (x0, y0, x1, y1, c) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) set(x, y, c); };
-  const calm = ['save', 'fast-travel', 'boss', 'reward'].includes(wr.type);
+  const air = (x0, y0, x1, y1) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (get(x, y) !== '.') return false; return true; };
+  const type = wr.type, boss = type === 'boss';
+  const calm = ['save', 'fast-travel', 'boss', 'reward'].includes(type), gentle = calm || type === 'start';
+  // a room is an open hall, a warren of low passages, or a mix of both
+  const style = calm ? 'hall' : weighted([['mixed', 50], ['hall', 30], ['crypt', 20]]);
+  // which rooms get spikes, crumbling platforms, timed spikes and a hidden pocket is shared out over the whole world
+  const flags = gentle ? {} : opt.flags(wr.id);
+  const sky = !calm && opt.sky(wr.id) && !wr.doors.some(d => d.side === 'U');
 
-  // ---- doors -------------------------------------------------------------------
-  const doors = wr.doors.map(d => ({ side: d.side, to: d.to, lock: d.lock || null, cx: d.chunk[0], cy: h - 1 - d.chunk[1] }));
-  const doorAt = (cx, cy, side) => doors.some(d => d.cx === cx && d.cy === cy && d.side === side);
+  const doors = wr.doors.map(d => ({ side: d.side, to: d.to, lock: d.lock || null, cx: d.chunk[0], cy: h - 1 - d.chunk[1], level: boss ? FLOOR_LO : opt.doorLevel(wr.id, d.to) }));
 
-  // ---- halls -------------------------------------------------------------------
-  const C = [];
+  // ---- storeys -------------------------------------------------------------------
+  const S = [];
   for (let cy = 0; cy < h; cy++) {
-    C.push([]);
-    for (let cx = 0; cx < w; cx++) {
-      const c = { cx, cy, x0: cx * CW, y0: cy * CH, wl: cx === 0 ? pick([1, 1, 2, 2, 3]) : 0, wr: cx === w - 1 ? pick([1, 1, 2, 2, 3]) : 0,
-        floorRes: Array(CW).fill(false), airRes: Array(CW).fill(false), low: false };
-      const hasU = doorAt(cx, cy, 'U');
-      if (cy > 0) c.T = pick([1, 1, 2]);                                   // the slab under the chunk above
-      else if (hasU || calm || wr.type === 'start') c.T = pick([1, 2]);
-      else if (h === 1 && chance(0.2)) { c.T = rint(5, 6); c.low = true; }   // a low crypt passage
-      else c.T = pick([1, 1, 2, 2, 3, 4]);
-      if (wr.type === 'boss') c.T = 1;
-      fill(c.x0 + c.wl, c.y0 + c.T, c.x0 + CW - 1 - c.wr, c.y0 + FLOOR - 1, '.');
-      C[cy].push(c);
-    }
+    S.push({ cy, y0: cy * CH, wl: boss ? 1 : pick([1, 1, 2, 2, 3]), wr: boss ? 1 : pick([1, 1, 2, 2, 3]),
+      F: new Array(TW).fill(0), Cl: new Array(TW).fill(0), resF: new Array(TW).fill(false), resA: new Array(TW).fill(false), anchors: [], segs: [] });
   }
-  const reserve = (c, arr, a, b) => { for (let x = Math.max(0, a); x <= Math.min(CW - 1, b); x++) c[arr][x] = true; };
+  const reserve = (arr, a, b) => { for (let x = Math.max(0, a); x <= Math.min(TW - 1, b); x++) arr[x] = true; };
 
-  // vaulted corners where a hall meets the room's side walls
-  for (const row of C) for (const c of row) {
-    if (c.low) continue;
-    for (const side of [-1, 1]) {
-      if (side < 0 ? c.cx !== 0 : c.cx !== w - 1) continue;
-      const n = wr.type === 'boss' ? 3 : pick([0, 1, 2, 2, 3]);
-      for (let k = 0; k < n; k++) for (let i = 0; i < (n - k) * 2; i++) set(side < 0 ? c.x0 + c.wl + i : c.x0 + CW - 1 - c.wr - i, c.y0 + c.T + k, '#');
+  // a hidden pocket takes the end of a storey that has no door
+  let secret = null;
+  if (flags.secret) {
+    const ends = [];
+    for (const s of S) for (const side of ['L', 'R']) if (!doors.some(d => d.cy === s.cy && d.side === side)) ends.push([s, side]);
+    if (ends.length) {
+      const [s, side] = pick(ends), pw = w >= 2 ? rint(4, 6) : 4;
+      secret = { s, side, pw, ph: rint(4, 5) };
+      if (side === 'L') s.wl = pw + 2; else s.wr = pw + 2;
     }
   }
 
-  // bays: a lintel hangs where two chunks of the hall meet
-  for (const row of C) for (let cx = 0; cx + 1 < w; cx++) {
-    const a = row[cx], b = row[cx + 1];
-    if (wr.type === 'boss' || chance(0.4)) continue;
-    const wd = pick([2, 2, 3, 4, 6]), clear = pick([4, 4, 5, 6]), top = Math.min(a.T, b.T), bottom = FLOOR - 1 - clear;
-    if (bottom < top) continue;
-    const x = b.x0 - (wd >> 1);
-    fill(x, a.y0 + top, x + wd - 1, a.y0 + bottom, '#');
-    reserve(a, 'floorRes', CW - 2 - (wd >> 1), CW - 1); reserve(b, 'floorRes', 0, wd - (wd >> 1) + 1);
-    reserve(a, 'airRes', CW - 2 - (wd >> 1), CW - 1); reserve(b, 'airRes', 0, wd - (wd >> 1) + 1);
-  }
-
-  // ---- doors of the room ---------------------------------------------------------
-  const outDoors = [];
+  // ---- anchors: stretches of floor that must stay flat ----------------------------
+  const anchor = (s, a, b, level) => s.anchors.push({ a: Math.max(0, a), b: Math.min(TW - 1, b), level });
   for (const d of doors) {
-    const c = C[d.cy][d.cx];
+    const s = S[d.cy];
+    if (d.side === 'L') anchor(s, 0, s.wl + 3, s.y0 + d.level);
+    else if (d.side === 'R') anchor(s, TW - 1 - s.wr - 3, TW - 1, s.y0 + d.level);
+    else anchor(s, d.cx * CW + DOOR_X - 1, d.cx * CW + DOOR_X + 4, null);
+  }
+  if (secret) { const s = secret.s; if (secret.side === 'L') anchor(s, 0, s.wl + 3, null); else anchor(s, TW - 1 - s.wr - 3, TW - 1, null); }
+
+  // climbs between stacked storeys
+  const shafts = [];
+  const takenBy = s => { const t = new Array(TW).fill(false); for (const a of s.anchors) reserve(t, a.a - 1, a.b + 1); return t; };
+  for (let cy = 0; cy + 1 < h; cy++) {
+    const up = S[cy], lo = S[cy + 1];
+    const cols = [rint(0, w - 1)];
+    for (let cx = 0; cx < w; cx++) if (!cols.includes(cx) && chance(0.35)) cols.push(cx);
+    cols.forEach((cx, n) => {
+      // a chimney to kick up, a wider well, or an atrium where the two storeys become one tall hall
+      let kind = weighted([['chimney', 35], ['well', 15], ['atrium', w >= 2 ? 60 : 30]]);
+      let sw = kind === 'atrium' ? (w >= 2 ? rint(12, 20) : rint(8, 10)) : kind === 'well' ? rint(7, 8) : pick([4, 4, 4, 5]);
+      const tu = takenBy(up), tl = takenBy(lo);
+      const runs = (x0, x1, len) => { const ok = []; for (let a = x0; a + len - 1 <= x1; a++) { let f = true; for (let x = a - 1; x <= a + len && f; x++) if (tu[x] || tl[x]) f = false; if (f) ok.push(a); } return ok; };
+      const lim0 = Math.max(up.wl, lo.wl) + 2, lim1 = TW - 1 - Math.max(up.wr, lo.wr) - 2;
+      let ok = kind === 'atrium' ? runs(lim0, lim1, sw) : runs(Math.max(cx * CW + 1, lim0), Math.min(cx * CW + CW - 2, lim1), sw);
+      if (!ok.length && kind !== 'chimney') { kind = 'chimney'; sw = 4; ok = runs(Math.max(cx * CW + 1, lim0), Math.min(cx * CW + CW - 2, lim1), sw); }
+      if (!ok.length && n === 0) ok = runs(lim0, lim1, sw);
+      if (!ok.length && n === 0) {
+        // nowhere free: run the climb in line with a ceiling door above it or a floor door below it
+        const d = doors.find(o => (o.side === 'U' && cy === 0) || (o.side === 'D' && cy + 1 === h - 1));
+        if (!d) throw new Error('no place for a climb');
+        ok = [d.cx * CW + DOOR_X];
+      }
+      if (!ok.length) return;
+      const a = pick(ok);
+      shafts.push({ up, lo, a, sw, kind });
+      anchor(up, a - 1, a + sw, null); anchor(lo, a - 1, a + sw, null);
+    });
+  }
+
+  // a room with crumbling platforms keeps a flat stretch for their pit
+  let crumbleAt = null;
+  if (flags.crumble) {
+    const ok = [];
+    for (const s of S) { const t = takenBy(s); for (let a = s.wl + 1; a + 10 <= TW - 2 - s.wr; a++) { let f = true; for (let x = a; x <= a + 10 && f; x++) if (t[x]) f = false; if (f) ok.push([s, a]); } }
+    if (ok.length) { const [s, a] = pick(ok); crumbleAt = { s, a: a + 1 }; anchor(s, a, a + 10, null); }
+  }
+
+  // ---- floor walk ------------------------------------------------------------------
+  const runLen = () => (calm ? 999 : weighted([[rint(3, 6), 55], [rint(7, 11), 30], [rint(12, 16), 15]]));
+  for (const s of S) {
+    const lo = s.y0 + (style === 'hall' ? 9 : FLOOR_HI), hi = s.y0 + FLOOR_LO;
+    // merge anchors that touch
+    const A = s.anchors.slice().sort((p, q) => p.a - q.a), M = [];
+    for (const a of A) {
+      const m = M[M.length - 1];
+      if (m && a.a <= m.b + 1) {
+        if (m.level !== null && a.level !== null && m.level !== a.level) throw new Error('door aprons collide');
+        m.b = Math.max(m.b, a.b); if (m.level === null) m.level = a.level;
+      } else M.push({ ...a });
+    }
+    for (const m of M) { reserve(s.resF, m.a, m.b); }
+    if (crumbleAt && crumbleAt.s === s) for (let x = crumbleAt.a; x <= crumbleAt.a + 8; x++) s.resF[x] = false;
+    const fixed = M.filter(m => m.level !== null);
+    let lvl = fixed.length ? fixed[0].level : s.y0 + (boss ? FLOOR_LO : style === 'hall' ? pick([10, 11, 11]) : pick([9, 10, 10, 11, 11]));
+    let x = 0;
+    s.steps = [];
+    const stepTo = (nx, nl) => { if (nl !== lvl) s.steps.push({ x: nx, from: lvl, to: nl }); lvl = nl; };
+    const stretch = (end, target) => {              // free floor up to (not including) column `end`
+      while (x < end) {
+        const steer = target !== null && target !== lvl && end - x <= 4 * Math.abs(target - lvl) + 12;
+        let len = Math.min(steer ? rint(3, 4) : runLen(), end - x);
+        if (x < s.wl + 3) len = Math.max(len, Math.min(end - x, s.wl + 3 - x));          // no step hidden in or beside the side wall
+        if (TW - s.wr - 3 - (x + len) < 0) len = end - x;
+        for (let i = 0; i < len; i++) s.F[x + i] = lvl;
+        x += len;
+        if (x >= end) break;
+        const left = end - x;
+        let nl;
+        if (target !== null && left <= 4 * Math.abs(target - lvl) + 7) nl = lvl + Math.sign(target - lvl) * (Math.abs(target - lvl) > 2 && left < 9 ? 2 : 1);
+        else if (calm) nl = lvl;
+        else {
+          let d = weighted([[1, 27], [-1, 27], [2, 12], [-2, 12], [3, 11], [-3, 11]]);
+          if (lvl + d < lo || lvl + d > hi) d = -d;
+          nl = Math.max(lo, Math.min(hi, lvl + d));
+        }
+        if (target !== null && left < 4) nl = lvl;   // no steps right at an anchor
+        stepTo(x, nl);
+      }
+    };
+    M.forEach((m, i) => {
+      const nextFixed = M.slice(i).find(o => o.level !== null);
+      stretch(m.a, nextFixed ? nextFixed.level : null);
+      if (m.level !== null) stepTo(m.a, m.level);
+      for (; x <= m.b; x++) s.F[x] = lvl;
+    });
+    stretch(TW, null);
+  }
+
+  // ---- ceiling walk ----------------------------------------------------------------
+  for (const s of S) {
+    const xL = s.wl, xR = TW - 1 - s.wr, top = s.cy === 0;
+    // alternate chambers and corridors
+    let x = xL, cham = style === 'hall' || chance(style === 'crypt' ? 0.35 : 0.6);
+    while (x <= xR) {
+      let len = style === 'hall' ? 999 : style === 'crypt' ? (cham ? rint(7, 11) : rint(6, 12)) : cham ? rint(9, 18) : rint(4, 9);
+      if (xR - (x + len) + 1 < 5) len = xR - x + 1;
+      s.segs.push({ a: x, b: x + len - 1, cham });
+      x += len; cham = !cham;
+    }
+    for (const sg of s.segs) {
+      if (sky && top && sg.cham) { for (let i = sg.a; i <= sg.b; i++) s.Cl[i] = 0; continue; }       // open to the sky
+      if (sg.cham) {
+        const T = boss || style === 'hall' ? 1 : top ? pick([1, 1, 2, 2, 3]) : pick([1, 1, 2]);
+        for (let i = sg.a; i <= sg.b; i++) s.Cl[i] = Math.min(s.y0 + T, s.F[i] - 5);
+        // vaulted ends, and arches across a long chamber
+        const len = sg.b - sg.a + 1, spans = !boss && len >= 16 && chance(0.4) ? Math.floor(len / 8) : 1;
+        for (let k = 0; k < spans; k++) {
+          const a = sg.a + Math.round(k * len / spans), b = sg.a + Math.round((k + 1) * len / spans) - 1;
+          const n = boss ? 3 : pick([0, 1, 2, 2, 3]);
+          for (let i = 0; i < n * 2 && a + i < b - i; i++) for (const c of [a + i, b - i]) s.Cl[c] = Math.min(s.Cl[c] + n - (i >> 1), s.F[c] - 5);
+        }
+      } else {
+        const c = pick([4, 4, 5, 5]);
+        for (let i = sg.a; i <= sg.b; i++) {
+          let f = s.F[i];
+          for (let k = -2; k <= 2; k++) if (i + k >= sg.a - 1 && i + k <= sg.b + 1 && i + k >= 0 && i + k < TW) f = Math.min(f, s.F[i + k]);
+          s.Cl[i] = Math.max(s.y0 + 1, f - c);
+        }
+      }
+    }
+    for (let i = xL; i <= xR; i++) fill(i, sky && top ? s.Cl[i] : Math.max(s.y0 + 1, s.Cl[i]), i, s.F[i] - 1, '.');
+    if (sky && top) for (const sg of s.segs) {
+      // a passage under the open sky is a building: two to four courses over it, then a flat roof
+      if (sg.cham) continue;
+      let roof = TH; for (let i = sg.a; i <= sg.b; i++) roof = Math.min(roof, s.Cl[i]);
+      roof = Math.max(3, roof - rint(2, 4));
+      for (let i = sg.a; i <= sg.b; i++) fill(i, 0, i, roof - 1, '.');
+    }
+    for (let i = 0; i < TW; i++) if (i < xL || i > xR) s.Cl[i] = s.F[i];
+  }
+
+  // ---- stairs, ledges and lips where the floor changes level ------------------------
+  for (const s of S) for (const st of s.steps) {
+    const d = Math.abs(st.to - st.from), up = st.to < st.from;       // rows count down, so a smaller row is higher
+    const dir = up ? -1 : 1, x0 = up ? st.x - 1 : st.x, low = Math.max(st.from, st.to);      // x0: the low side's column next to the step
+    const need = 2 * d - 1;
+    let room = true;
+    for (let i = 0; i < need + 1 && room; i++) { const c = x0 + dir * i; if (c < s.wl || c > TW - 1 - s.wr || s.resF[c] || s.F[c] !== low || get(c, low - 1) !== '.') room = false; }
+    if (room && chance(d === 1 ? 0.8 : d === 2 ? 0.55 : 0.4)) {
+      for (let i = 1; i <= need; i++) {
+        const c = x0 + dir * (i - 1), halves = 2 * d - i, full = halves >> 1;
+        if (full) fill(c, low - full, c, low - 1, '#');
+        if (halves & 1) set(c, low - full - 1, up ? '/' : '\\');
+      }
+      reserve(s.resF, Math.min(x0, x0 + dir * need) - 1, Math.max(x0, x0 + dir * need) + 1);
+      reserve(s.resA, Math.min(x0, x0 + dir * need), Math.max(x0, x0 + dir * need));
+    } else {
+      if (d >= 3) {
+        // a one-way lip two tiles up the face
+        let ok = true;
+        for (let i = 0; i < 3 && ok; i++) { const c = x0 + dir * i; if (c < s.wl || c > TW - 1 - s.wr || s.resA[c] || !air(c, low - 5, c, low - 1)) ok = false; }
+        if (ok) { for (let i = 0; i < 3; i++) set(x0 + dir * i, low - 2, '='); reserve(s.resA, Math.min(x0, x0 + dir * 2) - 1, Math.max(x0, x0 + dir * 2) + 1); }
+      }
+      reserve(s.resF, st.x - 2, st.x + 1);
+    }
+  }
+
+  // ---- doors -----------------------------------------------------------------------
+  const outDoors = [];
+  // a ladder of rungs between two rows of one column band, with chimney walls where it hangs in the open
+  const ladder = (s, x0, x1, topRow, floorRow, kind) => {
+    const rungs = [], well = kind === 'well', atrium = kind === 'atrium';
+    for (let r = topRow + (atrium ? 2 : 3); floorRow - r >= 2; r += 3) rungs.push(r);
+    const last = rungs.length ? rungs[rungs.length - 1] : topRow;
+    if (floorRow - last >= 4) rungs.push(floorRow - 2);
+    if (atrium) {
+      // a bridge just under the balconies, then platforms zigzagging down the middle
+      const mid = (x0 + x1 + 1) >> 1, wide = x1 - x0 + 1;
+      rungs.forEach((r, k) => {
+        if (k === 0) { for (let c = x0; c <= x1; c++) if (wide <= 11 || c < mid - 1 || c > mid + 1) set(c, r, '='); }
+        else for (let i = 0; i < 4; i++) set(k % 2 ? mid + i : mid - 4 + i, r, '#');     // thin stone slabs: go round them, not through
+      });
+      reserve(s.resA, x0 - 1, x1 + 1);
+      return;
+    }
+    let wallTo = -1;
+    for (const r of rungs) if (floorRow - r >= 4) wallTo = r;
+    if (wallTo >= 0) {
+      const thick = chance(0.35) ? 2 : 1;
+      for (let k = 1; k <= thick; k++) for (const c of [x0 - k, x1 + k]) for (let y = s.y0 + 1; y <= wallTo - (k - 1); y++) if (get(c, y) === '.') set(c, y, '#');
+    }
+    let side = chance(0.5);
+    rungs.forEach(r => {
+      const walled = r <= wallTo;
+      if (well) { for (let i = 0; i < 3; i++) if (get(side ? x1 - i : x0 + i, r) === '.') set(side ? x1 - i : x0 + i, r, '='); side = !side; }
+      else for (let c = x0 - (walled || x1 - x0 > 3 ? 0 : 1); c <= x1; c++) if (get(c, r) === '.') set(c, r, '=');
+    });
+    reserve(s.resA, x0 - 3, x1 + 3); reserve(s.resF, x0 - 2, x1 + 2);
+  };
+  for (const d of doors) {
+    const s = S[d.cy], lv = s.y0 + d.level;
     if (d.side === 'L' || d.side === 'R') {
       const L = d.side === 'L';
-      fill(L ? 0 : TW - c.wr, c.y0 + DOOR_TOP, L ? c.wl - 1 : TW - 1, c.y0 + FLOOR - 1, '.');
-      reserve(c, 'floorRes', L ? 0 : CW - 8, L ? 7 : CW - 1);
-      outDoors.push({ side: d.side, to: d.to, lock: d.lock, tx: L ? 0 : TW - 1, ty: c.y0 + DOOR_TOP });
+      fill(L ? 0 : TW - s.wr, lv - 4, L ? s.wl - 1 : TW - 1, lv - 1, '.');
+      reserve(s.resA, L ? 0 : TW - 1 - s.wr - 6, L ? s.wl + 6 : TW - 1);
+      outDoors.push({ side: d.side, to: d.to, lock: d.lock, tx: L ? 0 : TW - 1, ty: lv - 4 });
     } else if (d.side === 'U') {
-      const x = c.x0 + DOOR_X;
-      fill(x, 0, x + 3, c.T - 1, '.');
-      // a ladder of rungs under the hatch, with pilasters beside it often enough to make a chimney
-      fill(x, c.y0 + c.T, x + 3, c.y0 + FLOOR - 1, '.');
-      for (const [r, grow] of [[2, 0], [5, 1], [8, 1]]) for (let i = -grow; i < 4 + grow; i++) if (get(x + i, c.y0 + r) === '.') set(x + i, c.y0 + r, '=');
-      if (chance(0.55)) { const dep = pick([3, 4, 4]); fill(x - 2, c.y0 + c.T, x - 1, c.y0 + dep, '#'); fill(x + 4, c.y0 + c.T, x + 5, c.y0 + dep, '#'); }
-      reserve(c, 'floorRes', DOOR_X - 3, DOOR_X + 6); reserve(c, 'airRes', DOOR_X - 3, DOOR_X + 6);
+      const x = d.cx * CW + DOOR_X, f = s.F[x];
+      fill(x, 0, x + 3, f - 1, '.');
+      ladder(s, x, x + 3, -1, f, 'chimney');
       outDoors.push({ side: 'U', to: d.to, lock: d.lock, tx: x, ty: 0 });
     } else {
-      const x = c.x0 + DOOR_X;
-      fill(x, c.y0 + FLOOR, x + 3, TH - 1, '.');
-      reserve(c, 'floorRes', DOOR_X - 3, DOOR_X + 6);
+      const x = d.cx * CW + DOOR_X;
+      fill(x, s.F[x], x + 3, TH - 1, '.');
+      reserve(s.resA, x - 2, x + 5);
       outDoors.push({ side: 'D', to: d.to, lock: d.lock, tx: x, ty: TH - 1 });
     }
   }
 
-  // ---- climbs between stacked chunks ---------------------------------------------
-  const freeRunOf = (A, B, len, lo, hi) => { const ok = []; for (let a = lo; a + len - 1 <= hi; a++) { let f = true; for (let i = -1; i <= len && f; i++) if (A[a + i] || B[a + i]) f = false; if (f) ok.push(a); } return ok.length ? pick(ok) : -1; };
-  let lastSide = chance(0.5) ? -1 : 1;
-  for (let cy = 0; cy + 1 < h; cy++) {
-    const cols = [rint(0, w - 1)];
-    for (let cx = 0; cx < w; cx++) if (!cols.includes(cx) && chance(0.35)) cols.push(cx);
-    for (const cx of cols) {
-      const up = C[cy][cx], lo = C[cy + 1][cx], yl = lo.y0, yu = up.y0;
-      const wallL = cx === 0 && !doorAt(cx, cy, 'L') && !doorAt(cx, cy + 1, 'L'), wallR = cx === w - 1 && !doorAt(cx, cy, 'R') && !doorAt(cx, cy + 1, 'R');
-      let kind = w >= 2 && chance(0.3) ? 'well' : (wallL || wallR) && chance(0.45) ? 'stairs' : 'shaft';
-      const L = wallL && (!wallR || chance(0.5)), la = L ? lo.wl : CW - lo.wr - 11, lb = L ? lo.wl + 10 : CW - lo.wr - 1;
-      const wd = rint(9, 11), wa = kind === 'well' ? freeRunOf(up.floorRes, lo.floorRes, wd, 4, CW - 5) : -1;
-      if (kind === 'stairs' && (lo.floorRes.slice(la, lb + 1).some(Boolean) || up.floorRes.slice(la, lb + 1).some(Boolean))) kind = 'shaft';
-      if (kind === 'well' && wa < 0) kind = 'shaft';
-      if (kind === 'stairs') {
-        const base = L ? lo.x0 + lo.wl : lo.x0 + CW - lo.wr - 1, s = L ? 1 : -1;
-        const span = (a, b) => [Math.min(base + s * a, base + s * b), Math.max(base + s * a, base + s * b)];
-        // open the corner, set three solid steps into it, and cut the slab above the top two
-        let [a, b] = span(0, 9); fill(a, yl + lo.T, b, yl + FLOOR - 1, '.');
-        [8, 5, 2].forEach((top, k) => { const [p, q] = span(6 - k * 3, 8 - k * 3); fill(p, yl + top, q, yl + FLOOR - 1, '#'); });
-        [a, b] = span(0, 4); fill(a, yu + FLOOR, b, yl + lo.T - 1, '.');
-        for (let x = a; x <= b; x++) { set(x, yl, '='); set(x, yu + FLOOR, '='); }
-        reserve(lo, 'floorRes', la, lb); reserve(lo, 'airRes', la, lb); reserve(up, 'floorRes', la, lb);
-      } else if (kind === 'well') {
-        const a0 = wa, x0 = lo.x0 + a0, x1 = x0 + wd - 1;
-        fill(x0, yu + FLOOR, x1, yl + lo.T - 1, '.');
-        fill(x0, yl + lo.T, x1, yl + FLOOR - 1, '.');
-        let side = chance(0.5) ? 0 : 1;
-        for (const r of [8, 5, 2, -1]) {
-          const len = r === -1 ? 4 : rint(4, 5), x = side ? x1 - len + 1 : x0;
-          for (let i = 0; i < len; i++) set(x + i, yl + r, '=');
-          side = 1 - side;
-        }
-        reserve(lo, 'floorRes', a0 - 1, a0 + wd); reserve(lo, 'airRes', a0 - 2, a0 + wd + 1); reserve(up, 'floorRes', a0 - 3, a0 + wd + 2);
-      } else {
-        const sw = pick([4, 4, 5]);
-        let side = -lastSide;
-        if (doorAt(cx, cy + 1, 'L') || doorAt(cx, cy, 'L')) side = 1; else if (doorAt(cx, cy + 1, 'R') || doorAt(cx, cy, 'R')) side = -1;
-        lastSide = side;
-        let a0 = side < 0 ? rint(4, 6) : rint(14, 20 - sw);
-        // keep clear of a hatch ladder or a floor door in either chunk
-        const clash = c => c.floorRes.slice(Math.max(0, a0 - 1), a0 + sw + 1).some(Boolean) && (doorAt(c.cx, c.cy, 'U') || doorAt(c.cx, c.cy, 'D'));
-        if (clash(up) || clash(lo)) a0 = side < 0 ? 3 : 20 - sw;
-        const x0 = lo.x0 + a0, x1 = x0 + sw - 1;
-        fill(x0, yu + FLOOR, x1, yl + lo.T - 1, '.');
-        fill(x0, yl + lo.T, x1, yl + FLOOR - 1, '.');
-        for (const r of [8, 5, 2, 0]) for (let x = x0; x <= x1; x++) set(x, yl + r, '=');
-        for (let x = x0; x <= x1; x++) set(x, yu + FLOOR, '=');
-        if (chance(0.6)) {                       // chimney walls hanging under the slab
-          const dep = pick([3, 4, 6]);
-          for (const x of [x0 - 1, x1 + 1]) if (get(x, yl + lo.T) === '.') fill(x, yl + lo.T, x, yl + dep, '#');
-          if (chance(0.5)) for (const x of [x0 - 2, x1 + 2]) if (get(x, yl + lo.T) === '.') fill(x, yl + lo.T, x, yl + dep - 1, '#');
-        }
-        reserve(lo, 'floorRes', a0 - 2, a0 + sw + 1); reserve(lo, 'airRes', a0 - 3, a0 + sw + 2); reserve(up, 'floorRes', a0 - 2, a0 + sw + 1);
-      }
-    }
+  // ---- climbs ----------------------------------------------------------------------
+  for (const sh of shafts) {
+    const { up, lo, a, sw } = sh, b = a + sw - 1, cap = up.F[a], fl = lo.F[a];
+    fill(a, cap, b, fl - 1, '.');
+    if (sh.kind !== 'atrium') for (let x = a; x <= b; x++) set(x, cap, '=');
+    ladder(lo, a, b, cap, fl, sh.kind);
+    reserve(up.resA, a - 2, b + 2);
   }
 
-  // ---- masses and ledges in each hall ---------------------------------------------
-  const freeRun = (arr, len, lo, hi) => { const ok = []; for (let a = lo; a + len - 1 <= hi; a++) { let f = true; for (let i = -1; i <= len && f; i++) if (arr[a + i]) f = false; if (f) ok.push(a); } return ok.length ? pick(ok) : -1; };
-  const plainFloor = (c, a, b) => { for (let x = a; x <= b; x++) if (get(c.x0 + x, c.y0 + FLOOR) !== '#' || get(c.x0 + x, c.y0 + FLOOR - 1) !== '.') return false; return true; };
-  const pois = {};
-  for (const row of C) for (const c of row) {
-    const y0 = c.y0, lo = c.wl + 1, hi = CW - c.wr - 2;
-    if (wr.type === 'boss') continue;
+  // ---- what fills the chambers and corridors -----------------------------------------
+  const freeSpan = (s, len, a, b, floorToo, airToo) => {
+    const ok = [];
+    for (let x = a; x + len - 1 <= b; x++) { let f = true; for (let i = -1; i <= len && f; i++) if ((floorToo && s.resF[x + i]) || (airToo && s.resA[x + i])) f = false; if (f) ok.push(x); }
+    return ok.length ? pick(ok) : -1;
+  };
+  const flatFloor = (s, a, b) => { const f = s.F[a]; for (let x = a; x <= b; x++) if (s.F[x] !== f || get(x, f) !== '#' || get(x, f - 1) !== '.') return false; return true; };
+  const headroom = (s, a, b, row) => { for (let x = a; x <= b; x++) if (s.Cl[x] > row) return false; return true; };     // air from `row` down to the floor
+  const pois = {}, crumbs = [];
+  // hazards go in first, so that a room that has them shows them
+  const spot = (len, chamberOnly, airToo) => {
+    const ok = [];
+    for (const s of S) for (const sg of s.segs) {
+      if (chamberOnly && !sg.cham) continue;
+      for (let x = sg.a; x + len - 1 <= sg.b; x++) {
+        let f = flatFloor(s, x, x + len - 1);
+        for (let i = -1; i <= len && f; i++) if (s.resF[x + i] || (airToo && s.resA[x + i])) f = false;
+        if (f) ok.push([s, x]);
+      }
+    }
+    return ok.length ? pick(ok) : null;
+  };
+  if (crumbleAt && flatFloor(crumbleAt.s, crumbleAt.a, crumbleAt.a + 8)) {
+    // a wide spiked pit with two crumbling platforms across it
+    const { s, a } = crumbleAt, f = s.F[a], dep = f + 2 <= s.y0 + CH - 1 ? 2 : 1;
+    for (let x = a + 1; x <= a + 7; x++) { fill(x, f, x, f + dep - 1, '.'); set(x, f + dep, '^'); }
+    for (const c0 of [a + 1, a + 5]) { for (let i = 0; i < 3; i++) set(c0 + i, f, 'c'); crumbs.push([c0, f]); }
+    reserve(s.resF, a - 1, a + 9); reserve(s.resA, a, a + 8);
+  }
+  if (flags.traps) for (let k = rint(1, 3); k > 0; k--) {
+    const at = spot(4, false, false);
+    if (!at) break;
+    const [s, a] = at;
+    set(a + 1, s.F[a], 't'); set(a + 2, s.F[a], 't');
+    reserve(s.resF, a - 1, a + 4);
+  }
+  if (flags.spikes) for (let k = rint(2, 4) + (w * h > 3 ? 2 : 0); k > 0; k--) {
+    // half of them single tiles, half lines; a line of two or more may sit in a sunken pit
+    const wd = pick([1, 1, 1, 2, 3, 3, 4]), at = spot(wd + 2, false, false);
+    if (!at) continue;
+    const [s, a] = at, f = s.F[a], sunk = wd >= 2 && f + 1 <= s.y0 + CH - 1 && chance(0.5);
+    for (let x = a + 1; x <= a + wd; x++) { if (sunk) { set(x, f, '.'); set(x, f + 1, '^'); } else set(x, f, '^'); }
+    reserve(s.resF, a - 1, a + wd + 2);
+  }
+  for (const s of S) for (const sg of s.segs) {
+    const len = sg.b - sg.a + 1;
+    if (boss) continue;
     if (calm) {
       // one broad dais in the middle of a quiet room carries its shrine, waystone or altar
-      if (c.cx === (w >> 1) && c.cy === h - 1 && !doors.some(d => d.side === 'D')) {
-        const mid = w % 2 ? 12 : 0, a = c.x0 + mid - 5, b = c.x0 + mid + 4;
-        if (plainFloor(c, Math.max(0, mid - 6), Math.min(CW - 1, mid + 5)) || w % 2 === 0) { fill(a, y0 + FLOOR - 1, b, y0 + FLOOR - 1, '#'); pois.centre = [c.x0 + mid, y0 + FLOOR - 1]; }
+      if (s.cy === h - 1 && !pois.centre) {
+        const mid = TW >> 1, a = mid - 5, b = mid + 4;
+        if (flatFloor(s, a - 1, b + 1) && !s.resF.slice(a, b + 1).some(Boolean)) { fill(a, s.F[a] - 1, b, s.F[a] - 1, '#'); pois.centre = [mid, s.F[mid] - 1]; reserve(s.resF, a - 1, b + 1); }
       }
       continue;
     }
-    const n = wr.type === 'start' ? 1 : pick([1, 2, 2, 3, 3]);
+    if (!sg.cham) continue;                // corridors stay clear
+    const n = Math.max(1, Math.round(len / 6 + rnd() - 0.5));
     for (let k = 0; k < n; k++) {
-      const what = weighted([['dais', 3], ['pit', wr.type === 'start' || c.low ? 0 : 2], ['step', 2.5], ['oneway', c.low ? 0 : 3], ['hang', c.low ? 0 : 3]]);
-      if (what === 'dais') {
-        const hgt = c.T <= 4 ? pick([1, 1, 2]) : 1, len = rint(4, 9), a = freeRun(c.floorRes, len + 4, lo, hi);
-        if (a < 0 || !plainFloor(c, a, a + len + 3)) continue;
-        fill(c.x0 + a + 2, y0 + FLOOR - hgt, c.x0 + a + len + 1, y0 + FLOOR - 1, '#');
-        if (hgt === 2) { fill(c.x0 + a, y0 + FLOOR - 1, c.x0 + a + 1, y0 + FLOOR - 1, '#'); fill(c.x0 + a + len + 2, y0 + FLOOR - 1, c.x0 + a + len + 3, y0 + FLOOR - 1, '#'); }
-        reserve(c, 'floorRes', a - 1, a + len + 4); reserve(c, 'airRes', a, a + len + 3);
-      } else if (what === 'pit') {
-        const wd = pick([3, 3, 4]), a = freeRun(c.floorRes, wd + 4, lo, hi);
-        if (a < 0 || !plainFloor(c, a, a + wd + 3)) continue;
-        fill(c.x0 + a + 2, y0 + FLOOR, c.x0 + a + wd + 1, y0 + FLOOR, '^');     // spikes set into the floor
-        reserve(c, 'floorRes', a - 1, a + wd + 4);
-      } else if (what === 'step') {
-        // a plinth against a side wall, sometimes with a second tier
-        const sides = [];
-        if (c.cx === 0 && !doorAt(c.cx, c.cy, 'L')) sides.push(-1);
-        if (c.cx === w - 1 && !doorAt(c.cx, c.cy, 'R')) sides.push(1);
-        if (!sides.length) continue;
-        const s = pick(sides), len = rint(3, 6), a = s < 0 ? c.wl : CW - c.wr - len;
-        if (c.floorRes.slice(a, a + len).some(Boolean) || !plainFloor(c, a, a + len - 1)) continue;
-        if (c.T > 4) continue;
-        fill(c.x0 + a, y0 + 8, c.x0 + a + len - 1, y0 + FLOOR - 1, '#');
-        fill(c.x0 + a, y0 + Math.max(c.T, 5), c.x0 + a + len - 1, y0 + 7, '.');
-        if (c.T <= 2 && len >= 4 && chance(0.5)) { const l2 = rint(2, len - 2), b = s < 0 ? a : a + len - l2; fill(c.x0 + b, y0 + 5, c.x0 + b + l2 - 1, y0 + 7, '#'); fill(c.x0 + b, y0 + c.T, c.x0 + b + l2 - 1, y0 + 4, '.'); }
-        reserve(c, 'floorRes', a - 2, a + len + 1); reserve(c, 'airRes', a - 1, a + len);
-      } else if (what === 'oneway') {
-        const len = rint(3, 6), a = freeRun(c.airRes, len, lo + 1, hi - 1);
-        if (a < 0 || c.T > 4) continue;
-        let ok = true; for (let i = 0; i < len && ok; i++) for (let r = 5; r <= 10 && ok; r++) if (get(c.x0 + a + i, y0 + r) !== '.') ok = false;
-        if (!ok) continue;
-        for (let i = 0; i < len; i++) set(c.x0 + a + i, y0 + 8, '=');
-        if (c.T <= 2 && chance(0.45)) { const l2 = rint(3, 4), b = clampi(a + pick([-3, -2, len - 1, len]), lo, hi - l2 + 1); let o2 = true; for (let i = 0; i < l2 && o2; i++) for (let r = c.T; r <= 7 && o2; r++) if (get(c.x0 + b + i, y0 + r) !== '.' || c.airRes[b + i]) o2 = false; if (o2) { for (let i = 0; i < l2; i++) set(c.x0 + b + i, y0 + 5, '='); reserve(c, 'airRes', b, b + l2 - 1); } }
-        reserve(c, 'airRes', a, a + len - 1); reserve(c, 'floorRes', a, a + len - 1);
-      } else {
-        const wd = rint(2, 8), a = freeRun(c.airRes, wd, lo + 1, hi - 1), dep = rint(c.T + 1, 6);
-        if (a < 0 || c.T > 4) continue;
-        let ok = true; for (let i = 0; i < wd && ok; i++) for (let r = c.T; r <= FLOOR - 1 && ok; r++) if (get(c.x0 + a + i, y0 + r) !== '.') ok = false;
-        if (!ok) continue;
-        fill(c.x0 + a, y0 + c.T, c.x0 + a + wd - 1, y0 + dep, '#');
-        reserve(c, 'airRes', a - 1, a + wd); reserve(c, 'floorRes', a, a + wd - 1);
+      const what = weighted([['terrace', 3], ['twin', type === 'start' ? 0 : 2], ['slab', 2.5], ['lip', 2], ['pillar', 2]]);
+      if (what === 'terrace') {
+        const hgt = type === 'start' ? 2 : pick([2, 3, 3, 4, 4]), bl = rint(3, 8), total = bl + 4;
+        const a = freeSpan(s, total, sg.a, sg.b, true, true);
+        if (a < 0 || !flatFloor(s, a, a + total - 1)) continue;
+        const f = s.F[a];
+        if (!headroom(s, a, a + total - 1, f - hgt - 4)) continue;
+        const lipLeft = chance(0.5), b0 = lipLeft ? a + 3 : a + 1, b1 = b0 + bl - 1;
+        fill(b0, f - hgt, b1, f - 1, '#');
+        if (hgt >= 3) for (let i = 0; i < 3; i++) set(lipLeft ? b0 - 1 - i : b1 + 1 + i, f - 2, '=');
+        if (flags.traps && hgt >= 3 && chance(0.6)) fill(lipLeft ? b1 : b0, f - hgt + 1, lipLeft ? b1 : b0, f - 1, 't');     // timed spikes down the sheer side
+        reserve(s.resF, a - 1, a + total); reserve(s.resA, a - 1, a + total);
+      } else if (what === 'twin') {
+        const hgt = pick([3, 3, 4]), pw = rint(2, 3), gap = rint(3, 4), total = 3 + pw * 2 + gap + 1;
+        const a = freeSpan(s, total, sg.a, sg.b, true, true);
+        if (a < 0 || !flatFloor(s, a, a + total - 1)) continue;
+        const f = s.F[a];
+        if (!headroom(s, a, a + total - 1, f - hgt - 4)) continue;
+        const p0 = a + 3, g0 = p0 + pw, p1 = g0 + gap;
+        fill(p0, f - hgt, p0 + pw - 1, f - 1, '#'); fill(p1, f - hgt, p1 + pw - 1, f - 1, '#');
+        for (let x = g0; x < p1; x++) set(x, f - hgt, '=');                    // the bridge between the piers
+        for (let i = 0; i < 3; i++) set(a + i, f - 2, '=');
+        if (flags.spikes && chance(0.6)) for (let x = g0; x < p1; x++) set(x, f, '^');
+        reserve(s.resF, a - 1, a + total); reserve(s.resA, a - 1, a + total);
+      } else if (what === 'slab') {
+        const sl = weighted([[rint(3, 5), 5], [rint(6, 10), 4]]), a = freeSpan(s, sl, sg.a + 1, sg.b - 1, false, true);
+        if (a < 0) continue;
+        let f = TH; for (let x = a - 1; x <= a + sl; x++) f = Math.min(f, s.F[x]);
+        const row = f - pick([4, 4, 5]);
+        if (!headroom(s, a - 1, a + sl, row - 3) || !air(a - 1, row - 3, a + sl, f - 1)) continue;
+        fill(a, row, a + sl - 1, row, '#');
+        // crumbling steps up to it, where the room has them
+        if (flags.crumble && chance(0.7)) {
+          const left = chance(0.5), c0 = left ? a - 4 : a + sl + 1;
+          if (c0 > s.wl && c0 + 2 < TW - 1 - s.wr && !s.resA.slice(c0 - 1, c0 + 4).some(Boolean) && air(c0, f - 6, c0 + 2, f - 1) && s.F[c0] === f && s.F[c0 + 2] === f) {
+            for (let i = 0; i < 3; i++) set(c0 + i, f - 2, 'c');
+            crumbs.push([c0, f - 2]); reserve(s.resA, c0 - 1, c0 + 3);
+          }
+        }
+        reserve(s.resA, a - 1, a + sl); reserve(s.resF, a, a + sl - 1);
+      } else if (what === 'lip') {
+        // one-way lips up a sheer wall at the end of the chamber
+        const ends = [];
+        for (const [c, dir] of [[sg.a, 1], [sg.b, -1]]) {
+          const f = s.F[c];
+          let wall = true; for (let r = f - 7; r <= f - 1; r++) if (get(c - dir, r) !== '#') wall = false;
+          const ll = rint(3, 4), x0 = dir > 0 ? c : c - ll + 1;
+          if (wall && !s.resA.slice(x0, x0 + ll).some(Boolean) && air(x0, f - 6, x0 + ll - 1, f - 1) && flatFloor(s, x0, x0 + ll - 1)) ends.push([x0, ll, f]);
+        }
+        if (!ends.length) continue;
+        const [x0, ll, f] = pick(ends);
+        for (let i = 0; i < ll; i++) set(x0 + i, f - 3, '=');
+        if (air(x0, f - 9, x0 + ll - 1, f - 4) && chance(0.6)) for (let i = 0; i < ll; i++) set(x0 + i, f - 6, '=');
+        reserve(s.resA, x0 - 1, x0 + ll); reserve(s.resF, x0, x0 + ll - 1);
+      } else if (what === 'pillar') {
+        const x = freeSpan(s, 1, sg.a + 2, sg.b - 2, true, true);
+        if (x < 0) continue;
+        const f = s.F[x];
+        if (chance(0.65)) { if (f - 5 - s.Cl[x] < 1 || s.Cl[x] === 0 || !air(x, s.Cl[x], x, f - 1)) continue; fill(x, s.Cl[x], x, f - 5, '#'); reserve(s.resA, x - 1, x + 1); }
+        else { if (!flatFloor(s, x - 1, x + 1) || !headroom(s, x - 1, x + 1, f - 6)) continue; fill(x, f - 2, x, f - 1, '#'); reserve(s.resA, x - 1, x + 1); reserve(s.resF, x - 2, x + 2); }
       }
     }
   }
 
-  // ---- places to stand, and what stands there ---------------------------------------
-  const open = (x, y) => { const t = get(x, y); return t === '.'; };
-  const stand = [];                      // [x, floor row] with three clear tiles above
+  // ---- the hidden pocket ------------------------------------------------------------
+  const room = { id: wr.id, region: wr.biome, type, x: wr.x, y: wr.y, w, h, rows: null, doors: outDoors, mobs: [], props: [], lamps: [], secrets: [] };
+  if (secret) {
+    const { s, side, pw, ph } = secret, L = side === 'L';
+    const wallX = L ? pw + 1 : TW - 2 - pw, f = s.F[L ? s.wl : TW - 1 - s.wr];
+    const p0 = L ? 1 : wallX + 1, p1 = L ? pw : TW - 2;
+    if (f - ph >= s.y0 + 1 && air(L ? wallX + 1 : wallX - 1, f - 4, L ? wallX + 1 : wallX - 1, f - 1)) {
+      fill(p0, f - ph, p1, f - 1, '.');
+      fill(wallX, f - 4, wallX, f - 1, '.');
+      for (let x = p0; x <= p1; x++) s.F[x] = f;
+      room.secrets.push({ cells: [0, 1, 2, 3].map(i => [wallX, f - 4 + i]), cache: [L ? p0 + 1 : p1 - 1, f] });
+      room.props.push({ x: L ? p0 + 3 : p1 - 3, y: f, kind: 'urn' });
+      secret.box = [p0, f - ph, p1, f - 1];
+    }
+  }
+
+  // ---- checks on the shell -----------------------------------------------------------
+  for (let y = 0; y < TH; y++) for (const x of [0, TW - 1]) {
+    const door = outDoors.some(d => (d.side === 'L' ? x === 0 : d.side === 'R' && x === TW - 1) && y >= d.ty && y < d.ty + 4);
+    if ((get(x, y) === '.') !== door) throw new Error('side wall broken');
+  }
+  for (let x = 0; x < TW; x++) {
+    if (!sky && (get(x, 0) === '.') !== outDoors.some(d => d.side === 'U' && x >= d.tx && x < d.tx + 4)) throw new Error('roof broken');
+    if ((get(x, TH - 1) === '.') !== outDoors.some(d => d.side === 'D' && x >= d.tx && x < d.tx + 4)) throw new Error('floor broken');
+  }
+
+  // ---- places to stand, and what stands there -----------------------------------------
+  const open = (x, y) => get(x, y) === '.';
+  const inSecret = (x, y) => secret && secret.box && x >= secret.box[0] - 1 && x <= secret.box[2] + 1 && y >= secret.box[1] && y <= secret.box[3] + 1;
+  const stand = [];                      // [x, floor row, tile, clearance] with at least three clear tiles above
   for (let y = 3; y < TH; y++) for (let x = 1; x < TW - 1; x++) {
     const t = g[y][x];
-    if ((t === '#' || t === '=') && open(x, y - 1) && open(x, y - 2) && open(x, y - 3)) stand.push([x, y, t]);
+    if ((t === '#' || t === '=') && open(x, y - 1) && open(x, y - 2) && open(x, y - 3) && !inSecret(x, y)) { let c = 3; while (c < 12 && open(x, y - c - 1)) c++; stand.push([x, y, t, c]); }
   }
-  const chunkOf = s => C[Math.floor((s[1] - 1) / CH)][Math.floor(s[0] / CW)];
-  const local = s => s[0] % CW;
   const solidRun = s => { let n = 1; for (const dx of [-1, 1]) for (let i = 1; i < 6; i++) { if (get(s[0] + dx * i, s[1]) === '#' && open(s[0] + dx * i, s[1] - 1)) n++; else break; } return n; };
-  const nearDoor = (s, r) => outDoors.some(d => (d.side === 'L' && s[0] < r && Math.abs(s[1] - (d.ty + 4)) < 4) || (d.side === 'R' && s[0] > TW - 1 - r && Math.abs(s[1] - (d.ty + 4)) < 4) || ((d.side === 'U' || d.side === 'D') && Math.abs(s[0] - (d.tx + 1.5)) < 4));
+  const doorDist = s => {
+    let best = 99;
+    for (const d of outDoors) {
+      const dx = d.side === 'L' ? s[0] : d.side === 'R' ? TW - 1 - s[0] : Math.abs(s[0] - (d.tx + 1.5));
+      const dy = d.side === 'L' || d.side === 'R' ? Math.abs(s[1] - (d.ty + 4)) : d.side === 'U' ? s[1] : TH - 1 - s[1];
+      best = Math.min(best, dx + (dy > 5 ? dy : 0));
+    }
+    return best;
+  };
   const ground = stand.filter(s => s[2] === '#' && solidRun(s) >= 3);
   const nearest = (fx, fy) => { let best = null; for (const s of ground) { const d = Math.abs(s[0] - TW * fx) + Math.abs(s[1] - TH * fy) * 2; if (!best || d < best.d) best = { d, s }; } return best ? [best.s[0], best.s[1]] : [TW >> 1, TH - 2]; };
 
-  const room = { id: wr.id, region: wr.biome, type: wr.type, x: wr.x, y: wr.y, w, h, rows: null, doors: outDoors, mobs: [], props: [], lamps: [] };
   const centre = pois.centre || nearest(0.5, 0.9);
-  if (wr.type === 'save') room.shrine = centre;
-  if (wr.type === 'fast-travel') room.waystone = centre;
-  if (wr.type === 'reward') room.altar = centre;
-  if (wr.type === 'boss') { room.boss = nearest(0.68, 0.9); room.altar = nearest(0.5, 0.9); }
-  if (wr.type === 'start') { const far = doors.some(d => d.side === 'L') && !doors.some(d => d.side === 'R'); room.spawn = nearest(far ? 0.8 : 0.2, 0.9); }
+  if (type === 'save') room.shrine = centre;
+  if (type === 'fast-travel') room.waystone = centre;
+  if (type === 'reward') room.altar = centre;
+  if (boss) { room.boss = nearest(0.68, 0.9); room.altar = nearest(0.5, 0.9); }
+  if (type === 'start') { const far = doors.some(d => d.side === 'L') && !doors.some(d => d.side === 'R'); room.spawn = nearest(far ? 0.8 : 0.2, 0.9); }
 
   if (!calm) {
-    for (const row of C) for (const c of row) {
-      const mine = ground.filter(s => chunkOf(s) === c && !nearDoor(s, 7) && solidRun(s) >= 4 && !c.airRes[local(s)]);
+    for (let cy = 0; cy < h; cy++) for (let cx = 0; cx < w; cx++) {
+      const here = s => s[0] >= cx * CW && s[0] < (cx + 1) * CW && s[1] - 1 >= cy * CH && s[1] - 1 < (cy + 1) * CH;
+      let mine = ground.filter(s => here(s) && doorDist(s) >= 7 && solidRun(s) >= 4);
+      const roomy = mine.filter(s => s[3] >= 6);
+      if (roomy.length >= 3) mine = roomy;
       if (!mine.length) continue;
-      if (wr.type === 'start' && (room.spawn && Math.abs(c.x0 + 12 - room.spawn[0]) < 14)) continue;
-      const packs = wr.type === 'start' ? 1 : (chance(0.85) ? 1 : 0) + (chance(0.22) ? 1 : 0);
+      if (type === 'start' && room.spawn && Math.abs(cx * CW + 12 - room.spawn[0]) < 14) continue;
+      const packs = type === 'start' ? 1 : (chance(0.7) ? 1 : 0) + (chance(0.12) ? 1 : 0);
       for (let k = 0; k < packs; k++) {
         const s = pick(mine);
         if (room.mobs.some(m => Math.abs(m.x - s[0]) < 6 && Math.abs(m.y - s[1]) < 4)) continue;
-        const size = wr.type === 'start' ? 1 : weighted([[1, 76], [2, 37], [3, 51]]);
+        // the kit's slots per spawner: 1 (72), 2 (37), 3 (36), 4 (10), 5 (3), as far as the ledge has room
+        const size = type === 'start' ? 1 : Math.min(weighted([[1, 72], [2, 37], [3, 36], [4, 10], [5, 3]]), Math.max(1, solidRun(s) >> 1));
         let brutes = 0;
         const types = Array.from({ length: size }, () => opt.role(weighted(opt.mobMix))).map(t => (t === 'brute' && brutes++ ? 'grunt' : t));
-        room.mobs.push({ x: s[0], y: s[1], types: wr.type === 'start' ? ['grunt'] : types, ambush: wr.type !== 'start' && chance(0.3) });
+        room.mobs.push({ x: s[0], y: s[1], types: type === 'start' ? ['grunt'] : types, ambush: type !== 'start' && chance(0.42) });
       }
     }
   }
   // candles and urns on the floors, lamps hanging in the vaults
-  for (const row of C) for (const c of row) {
-    const mine = stand.filter(s => chunkOf(s) === c && s[2] === '#' && !nearDoor(s, 3));
+  for (let cy = 0; cy < h; cy++) for (let cx = 0; cx < w; cx++) {
+    const mine = stand.filter(s => s[2] === '#' && s[0] >= cx * CW && s[0] < (cx + 1) * CW && s[1] - 1 >= cy * CH && s[1] - 1 < (cy + 1) * CH && doorDist(s) >= 3);
     const n = calm ? rint(1, 2) : rint(1, 3);
     for (let k = 0; k < n && mine.length; k++) {
       const s = pick(mine);
@@ -266,16 +510,16 @@ function buildRoom(wr, rnd, opt) {
       room.props.push({ x: s[0], y: s[1], kind: chance(0.5) ? 'candle' : 'urn' });
     }
     for (let k = 0; k < 2; k++) {
-      const x = c.x0 + rint(c.wl + 2, CW - c.wr - 3);
-      let y = c.y0; while (y < c.y0 + 6 && get(x, y) === '#') y++;
-      if (y > c.y0 && y < c.y0 + 6 && open(x, y) && open(x, y + 1) && open(x, y + 2) && open(x, y + 3) && !room.lamps.some(l => Math.abs(l[0] - x) < 5 && Math.abs(l[1] - y) < 5)) room.lamps.push([x, y + 1]);
+      const x = cx * CW + rint(3, CW - 4);
+      let y = cy * CH; while (y < cy * CH + 6 && get(x, y) === '#') y++;
+      if (y > cy * CH && y < cy * CH + 6 && air(x, y, x, y + 4) && !room.lamps.some(l => Math.abs(l[0] - x) < 5 && Math.abs(l[1] - y) < 5)) room.lamps.push([x, y + 1]);
     }
   }
+  if (!room.secrets.length) delete room.secrets;
+  if (sky) room.sky = true;
 
   room.rows = g.map(r => r.join(''));
   return room;
 }
-
-function clampi(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
 module.exports = { buildRoom, CW, CH };

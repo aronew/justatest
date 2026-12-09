@@ -4,8 +4,10 @@
 
 const TILE = 64;
 const STEP = 34;                       // ledges this low are walked up without a jump
-const T = { AIR: 0, SOLID: 1, HALF: 2, ONEWAY: 3, SPIKE: 4, CRACK: 5, GATE: 6, SEAL: 7, SECRET: 8 };
-const TILE_CHARS = { '#': T.SOLID, '.': T.AIR, '=': T.ONEWAY, '/': T.HALF, '\\': T.HALF, '^': T.SPIKE, x: T.SECRET };
+const T = { AIR: 0, SOLID: 1, HALF: 2, ONEWAY: 3, SPIKE: 4, CRACK: 5, GATE: 6, SEAL: 7, SECRET: 8, TRAP: 9, CRUMB: 10 };
+const TILE_CHARS = { '#': T.SOLID, '.': T.AIR, '=': T.ONEWAY, '/': T.HALF, '\\': T.HALF, '^': T.SPIKE, x: T.SECRET, t: T.TRAP, c: T.CRUMB };
+// One-way ledges and crumbling platforms: you land on them from above and pass through from below.
+const softTile = t => t === T.ONEWAY || t === T.CRUMB;
 const SPIKE_TOP = 28;                  // spikes sit this far below the floor they are set into
 
 const Tiles = {
@@ -30,10 +32,10 @@ const Tiles = {
   // Top edge (px) of the solid part of a tile, or null if nothing there blocks a body.
   top(tx, ty) {
     const t = this.at(tx, ty);
-    if (t === T.AIR || t === T.ONEWAY) return null;
+    if (t === T.AIR || softTile(t)) return null;
     return ty * TILE + (t === T.HALF ? TILE / 2 : t === T.SPIKE ? SPIKE_TOP : 0);
   },
-  solidAt(x, y) { const t = this.at(Math.floor(x / TILE), Math.floor(y / TILE)); return t === T.SOLID || t >= T.CRACK; },
+  solidAt(x, y) { const t = this.at(Math.floor(x / TILE), Math.floor(y / TILE)); return t === T.SOLID || (t >= T.CRACK && t !== T.CRUMB); },
   blocked(x, y) { return this.top(Math.floor(x / TILE), Math.floor(y / TILE)) !== null; },
 
   // First surface at or below y in the column under x, within `maxDown` px. Returns its y or null.
@@ -41,7 +43,7 @@ const Tiles = {
     const tx = Math.floor(x / TILE);
     for (let ty = Math.floor((y - 1) / TILE); ty <= Math.floor((y + maxDown) / TILE); ty++) {
       const t = this.at(tx, ty);
-      const top = t === T.ONEWAY ? ty * TILE : this.top(tx, ty);
+      const top = softTile(t) ? ty * TILE : this.top(tx, ty);
       if (top !== null && top >= y - 1) return top;
       if (ty >= this.h) return null;
     }
@@ -75,15 +77,16 @@ const Tiles = {
         tx += dir;
         let s = null, spike = false;
         for (let ty = Math.floor((cur - STEP) / TILE); ty <= Math.floor((cur + STEP) / TILE); ty++) {
-          const t = this.at(tx, ty), top = t === T.ONEWAY ? ty * TILE : this.top(tx, ty);
+          const t = this.at(tx, ty), top = softTile(t) ? ty * TILE : this.top(tx, ty);
           if (top === null || Math.abs(top - cur) > STEP) continue;
-          if (s === null || top < s) { s = top; spike = t === T.SPIKE; }
+          if (s === null || top < s) { s = top; spike = t === T.SPIKE || t === T.TRAP; }
         }
         const wall = s !== null && (this.blocked(tx * TILE + 32, s - 40) || this.blocked(tx * TILE + 32, s - 88));
         if (s === null || spike || wall || tx < 0 || tx >= this.w) {
           if (s === null && tx >= 0 && tx < this.w && !this.blocked(tx * TILE + 32, cur - 40)) {
             const below = this.groundBelow(tx * TILE + 32, cur + 1, 7 * TILE);
-            drop = below !== null && this.at(tx, Math.floor(below / TILE)) !== T.SPIKE;
+            const under = this.at(tx, Math.floor(below / TILE));
+            drop = below !== null && under !== T.SPIKE && under !== T.TRAP;
           }
           break;
         }
@@ -111,7 +114,7 @@ const Tiles = {
       // lit top edges: solid with open air above
       x = 0;
       while (x < this.w) {
-        const lit = tx => { const t = this.g[y * this.w + tx]; return (t === T.SOLID || t === T.SECRET) && y > 0 && this.top(tx, y - 1) === null; };
+        const lit = tx => { const t = this.g[y * this.w + tx]; return (t === T.SOLID || t === T.SECRET || t === T.TRAP) && y > 0 && this.top(tx, y - 1) === null; };
         if (!lit(x)) { x++; continue; }
         let x1 = x;
         while (x1 + 1 < this.w && lit(x1 + 1)) x1++;
@@ -166,11 +169,11 @@ function moveTiles(f) {
       for (let tx = c0; tx <= c1; tx++) {
         const t = Tiles.at(tx, ty);
         let top;
-        if (t === T.ONEWAY) { if (f.dropT > 0 || f.passSoft) continue; top = ty * TILE; }
+        if (softTile(t)) { if (f.dropT > 0 || f.passSoft) continue; top = ty * TILE; }
         else top = Tiles.top(tx, ty);
         if (top === null || top < f.y - 0.01 || top > reach) continue;
-        if (top < best - 0.01) { best = top; soft = t === T.ONEWAY; }
-        else if (Math.abs(top - best) <= 0.01 && t !== T.ONEWAY) soft = false;
+        if (top < best - 0.01) { best = top; soft = softTile(t); }
+        else if (Math.abs(top - best) <= 0.01 && !softTile(t)) soft = false;
       }
     }
     if (best < Infinity) { f.landSpeed = f.vy; ny = best; f.vy = 0; landed = true; }
