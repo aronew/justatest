@@ -99,9 +99,11 @@ blast line off-screen.
 |---|---|
 | Doors | Walk off the side of a room, jump up through a ceiling opening, or drop through the ledge over a floor opening. Unvisited exits glow. |
 | Cracked walls | Break under any attack. |
-| Seals | Break only once you hold the matching relic. |
+| Seals | Break only once you hold the matching relic. One closes the way into the second region; others close off side passages with a charm in plain sight behind them, to come back for. |
+| Barred doors | Shortcuts. An iron grille opens only from the side its bar is on, so the long way round is walked once. From the other side it says so. |
+| Chests | At the end of a side passage. Break one for healing wisps and a full spell bar. |
 | Vaults (orange on the map) | A heavier garrison guards them. Clearing one heals 25% and leaves a choice of three charms. No doors lock. |
-| Shrines (green) | Clear your damage, set your return point, and refill the rooms. |
+| Shrines (green) | Clear your damage, set your return point, and refill the rooms. One always stands off the room before a boss. |
 | Waystones (cyan) | Light two, then press down at one to travel to the other. |
 | Candles and urns | Break them for the odd healing wisp. |
 | Crumbling platforms | Pale cracked slabs. They shake for under half a second once you land, fall, and re-form 2 seconds later. |
@@ -145,8 +147,18 @@ ticks for a hero that runs slower than this one, so one kit tick is 1.43 frames 
    24 x 13 chunk grid: regions, door-matched rooms in the kit's measured size mix, loops,
    shrines within a few rooms of everywhere, a boss at the far end of each region, fast
    travel near the entry, relic-locked doors and a backtracking pocket. The tool retunes
-   it slightly: region 1 runs along the ground with rooms up to two chunks tall, later
-   regions climb, rooms are capped at 8 chunks and boss rooms are 3 x 1 halls.
+   it: region 1 runs along the ground with rooms up to two chunks tall, later regions
+   climb, rooms are capped at 8 chunks and boss rooms are 3 x 1 halls. It also adds what
+   the kit's recipe asks for and its script leaves open:
+   - a shrine is hung off the room before each boss, and none beyond a boss;
+   - loops are closed between rooms at very different depths, and such a loop becomes a
+     barred door that opens only from its deep end (the kit's lever gates);
+   - a shrine or waystone is never behind a locked door, and only a reward room hides
+     behind a false wall;
+   - a plain room at the end of the line is always a vault.
+   The build then sweeps the graph the way a player would (seals need their relic, bars
+   open from one side) and fails unless every room can be reached and each boss has its
+   shrine.
 2. `tools/rooms.js` cuts each room out of solid stone, to the shape the kit's
    level-design notes measure:
    - every storey gets a floor walk and a ceiling walk. Floors run flat for a few tiles
@@ -165,11 +177,17 @@ ticks for a hero that runs slower than this one, so one kit tick is 1.43 frames 
      platforms, timed spikes and hidden pockets are shared out over the rooms at about
      the kit's measured rates;
    - enemy packs hold 1 to 5 (mostly 1 to 3), stand on flat ground, never within 7 tiles
-     of a door, and four in ten wait in ambush. Where the kit has arena gates, this game
-     has guarded vaults.
+     of a door, and four in ten wait in ambush. No room stands empty. Where the kit has
+     arena gates, this game has guarded vaults;
+   - no walk ends at nothing. A storey's doors and climbs mark the stretch a route passes
+     along; what lies beyond is a side branch. One of 8 tiles or more is either walled up
+     or ends in a stash with a pack on the way: a chest, the room's vault altar, or a
+     charm behind a relic seal (up to three sealed stashes in the first region and two in
+     the last, on that region's relic and the later ones in turn). Spikes keep to the
+     routes and to the way to a stash, never to an alcove with nothing in it.
 
 ```bash
-node tools/build-world.js --kit <path to the kit's skill folder> --seed 26 --prove
+node tools/build-world.js --kit <path to the kit's skill folder> --seed 144 --prove
 ```
 
 ```bash
@@ -188,8 +206,9 @@ can get into but not out of. Crumbling platforms count as already fallen and tim
 as always out, so no route depends on either. A room that fails
 is rolled again on its own random stream and the proof repeats; the rolls used are
 printed, and `--rolls 6:1,12:2` repeats them. Run the proof after any change to `PHYS`.
-`--scan` prints one line per seed (rooms, loops, how far the last region climbs, shrines
-per region) to pick a seed by. A rebuilt tower discards saved progress.
+`--scan` prints one line per seed (shortcuts and how many rooms each saves, whether both
+bosses have their shrine, how far the last region climbs, shrines per region) to pick a
+seed by. A rebuilt tower discards saved progress.
 
 ## Layout
 

@@ -9,7 +9,9 @@
 // pockets). tools/rooms.js then cuts every room out of solid stone following the kit's level
 // notes. The kit's script is copied to a temp folder and retuned a little for this game:
 //   * region 1 runs along the ground with rooms up to two chunks tall, later regions climb,
-//   * rooms are capped at 8 chunks, and boss rooms are 3x1 halls.
+//   * rooms are capped at 8 chunks, and boss rooms are 3x1 halls,
+//   * a shrine hangs off the room before each boss, and none beyond a boss,
+//   * loops are closed between rooms at very different depths and become barred shortcut doors.
 // Nothing from the kit is committed; only the generated world is.
 // Afterwards run tools/check-world.js, which proves every door can be reached.
 
@@ -51,6 +53,16 @@ patch('world.js', [
   [`const dir = [Math.cos(ang), Math.sin(ang) * 0.7];`, 'const dir = b === 0 ? [1, 0] : [b % 2 ? -0.45 : 0.45, 1];', 'region 1 runs along the ground, later regions climb'],
   [`if (b === 0) { bs[0] = 3; bs[1] = 1; }`, 'bs[0] = 3; bs[1] = 1;', 'boss halls'],
   [`.filter(([s]) => { const [w, h] = s.split('x').map(Number); return w * h <= 12; })`, `.filter(([s]) => { const [w, h] = s.split('x').map(Number); return w * h <= 8 && w <= 4 && h <= 4; })`, 'room size cap'],
+  [`if ((b === 0 || from.biome === 0) && (side === "U" || side === "D")) return null;`, `if ((b === 0 || from.biome === 0) && (side === "U" || side === "D") && type !== 'save') return null;`, 'a shrine may hang above or below a room in region 1'],
+  // a shrine stands off the room before each boss, never beyond the boss
+  [`boss.grants = ABIL[b % ABIL.length];`, `boss.grants = ABIL[b % ABIL.length]; { const before = rooms[boss.doors[0].to]; placeLeaf([before], 1, 1, b, 'save') || placeLeaf(before.doors.map(d => rooms[d.to]).filter(x => x.type === 'room'), 1, 1, b, 'save'); }`, 'a shrine before the boss'],
+  [`.filter(([i, h]) => h <= 1 && rooms[i].biome === b && rooms[i].type !== 'save')`, `.filter(([i, h]) => h <= 1 && rooms[i].biome === b && rooms[i].type !== 'save' && rooms[i].type !== 'boss')`, 'no shrine beyond a boss'],
+  [`if (b === 0 && (s === 'U' || s === 'D')) continue; if (rm.id < o)`, `if (rm.id < o)`, 'loops may run between storeys in region 1 too'],
+  // loops are closed between rooms at very different depths, and remembered: they become shortcuts
+  [`for (const c of cand.sort(() => r() - 0.5)) { if (got >= want) break; if (rooms[c[0].id].doors.some(d => d.to === c[3].id)) continue; if (c[0].type === 'save' || c[3].type === 'save') continue; link(...c); got++; } }`,
+    `cand.sort(() => r() - 0.5);
+  const dep = new Map([[entry[b], 0]]); for (const q = [entry[b]]; q.length;) { const u = q.shift(); for (const dd of rooms[u].doors) if (!dep.has(dd.to)) { dep.set(dd.to, dep.get(u) + 1); q.push(dd.to); } }
+  while (got < want) { let best = null, far = 1; for (const c of cand) { if (rooms[c[0].id].doors.some(d => d.to === c[3].id)) continue; const n = Math.abs(dep.get(c[0].id) - dep.get(c[3].id)); if (n > far) { far = n; best = c; } } if (!best) break; link(...best).loop = far; got++; } }`, 'loops that are worth a shortcut'],
 ]);
 
 const run = (script, argv) => {
@@ -67,7 +79,10 @@ if (args.scan) {
     run('world.js', ['--biomes', REGIONS, '--rooms', ROOMS, '--seed', seed, '--out', f]);
     const w = JSON.parse(fs.readFileSync(f, 'utf8')), R = w.rooms, of = b => R.filter(r => r.biome === b);
     const mean = b => of(b).reduce((s, r) => s + r.y + r.h / 2, 0) / of(b).length;
-    console.log(`seed ${seed}: ${R.length} rooms, ${w.edges.length - R.length + 1} loops, climb ${(mean(REGIONS - 1) - mean(0)).toFixed(1)}, shrines ${Array.from({ length: REGIONS }, (_, b) => of(b).filter(r => r.type === 'save').length).join('/')}, pockets ${R.filter(r => r.type === 'reward').length}, bosses ${R.filter(r => r.type === 'boss').length}, sizes ${[...new Set(R.map(r => r.w + 'x' + r.h))].length}, chunks ${R.reduce((s, r) => s + r.w * r.h, 0)}`);
+    const dep = new Map([[0, 0]]), isLoop = (u, v) => w.edges.some(e => e.loop && ((e.a === u && e.b === v) || (e.a === v && e.b === u)));
+    for (const q = [0]; q.length;) { const u = q.shift(); for (const d of R[u].doors) if (!dep.has(d.to) && !isLoop(u, d.to)) { dep.set(d.to, dep.get(u) + 1); q.push(d.to); } }
+    const cuts = w.edges.filter(e => e.loop && !(e.lock || '').startsWith('ability:') && Math.abs(dep.get(e.a) - dep.get(e.b)) >= 2).map(e => Math.abs(dep.get(e.a) - dep.get(e.b)));
+    console.log(`seed ${seed}: shortcuts ${cuts.join('+') || 'none'}, ${R.length} rooms, loops saving ${w.edges.filter(e => e.loop).map(e => e.loop).join('+') || 'none'} rooms, boss shrines ${R.filter(r => r.type === 'boss').map(r => (R[r.doors[0].to].doors.some(d => R[d.to].type === 'save') ? 'yes' : 'NO')).join('/')}, climb ${(mean(REGIONS - 1) - mean(0)).toFixed(1)}, shrines ${Array.from({ length: REGIONS }, (_, b) => of(b).filter(r => r.type === 'save').length).join('/')}, pockets ${R.filter(r => r.type === 'reward').length}, bosses ${R.filter(r => r.type === 'boss').length}, sizes ${[...new Set(R.map(r => r.w + 'x' + r.h))].length}, chunks ${R.reduce((s, r) => s + r.w * r.h, 0)}`);
   }
   fs.rmSync(tmp, { recursive: true, force: true });
   process.exit(0);
@@ -77,6 +92,26 @@ const report = run('world.js', ['--biomes', REGIONS, '--rooms', ROOMS, '--seed',
 console.log(report.split('\n').filter(l => !l.startsWith('wrote')).join('\n'));
 const world = JSON.parse(fs.readFileSync(worldFile, 'utf8'));
 if (/unreachable rooms\s+got [1-9]/.test(report)) { console.error('World has unreachable rooms; try another --seed'); process.exit(1); }
+
+// ---- shortcuts -------------------------------------------------------------------
+// A loop the kit closed becomes a barred door when one end of it is clearly deeper in than the
+// other: it opens only from the deep side, so the long way round is walked once.
+{
+  const depth = new Map([[0, 0]]), loopEdge = (u, v) => world.edges.some(e => e.loop && ((e.a === u && e.b === v) || (e.a === v && e.b === u)));
+  for (const q = [0]; q.length;) { const u = q.shift(); for (const d of world.rooms[u].doors) if (!depth.has(d.to) && !loopEdge(u, d.to)) { depth.set(d.to, depth.get(u) + 1); q.push(d.to); } }
+  for (const e of world.edges) {
+    const da = depth.get(e.a), db = depth.get(e.b);
+    const doors = [[e.a, e.b], [e.b, e.a]].map(([u, v]) => world.rooms[u].doors.find(d => d.to === v));
+    if (e.loop && !(e.lock || '').startsWith('ability:') && Math.abs(da - db) >= 2) {
+      e.lock = 'bar'; doors.forEach(d => { d.lock = 'bar'; });
+      doors[da > db ? 0 : 1].handle = true;
+    } else if (e.lock && !e.lock.startsWith('ability:') && [e.a, e.b].some(id => ['save', 'fast-travel'].includes(world.rooms[id].type))) {
+      e.lock = null; doors.forEach(d => { d.lock = null; });                             // a shrine or a waystone is never walled off
+    } else if (e.lock === 'secret-facade' && !doors.some((d, i) => world.rooms[i ? e.a : e.b].type === 'reward')) {
+      e.lock = 'breakable-wall'; doors.forEach(d => { d.lock = 'breakable-wall'; });     // only a reward room hides behind a false wall
+    }
+  }
+}
 
 // seeded RNG for the choices this tool makes itself
 let rs = 1;
@@ -116,6 +151,11 @@ const SKY = (() => {
   const open = world.rooms.filter(o => ['room', 'transition', 'start'].includes(o.type) && Array.from({ length: o.w }, (_, i) => o.x + i).every(x => !at.has(x + ',' + (o.y + o.h)))).filter(() => r() < 0.6).map(o => o.id);
   return id => open.includes(id);
 })();
+// Some long side branches end behind a seal that a relic breaks: this region's own relic or a
+// later one, so there are things seen early and come back for.
+// (Which rooms: build() finds the rooms that have such a branch, picks among them and builds those again.)
+const gatePlan = new Map();
+const GATE = (id, n) => (n === 0 && gatePlan.has(id) ? 'seal:' + gatePlan.get(id) : null);
 // Each room has its own random stream, so one room can be rolled again without moving the rest.
 // --rolls "6:1,12:2" picks the roll for those rooms; --prove finds the rolls by itself.
 const rolls = {};
@@ -124,11 +164,12 @@ function makeRoom(wr) {
   // the first few rooms keep to the simple enemies
   const early = wr.biome === 0 && hops.get(wr.id) <= 2;
   const role = m => { const t = ROLE[m] || 'grunt'; return early && !['grunt', 'hopper', 'archer'].includes(t) ? 'grunt' : t; };
-  const lockOf = d => (!d.lock ? null : d.lock.startsWith('ability:') ? 'seal:' + relicFor(d.lock) : d.lock === 'secret-facade' ? 'secret' : 'cracked');
+  const lockOf = d => (!d.lock ? null : d.lock.startsWith('ability:') ? 'seal:' + relicFor(d.lock) : d.lock === 'secret-facade' ? 'secret' : d.lock === 'bar' ? 'bar' : 'cracked');
   for (let tries = 0; ; tries++) {
     try {
-      const room = buildRoom({ ...wr, doors: wr.doors.map(d => ({ ...d, lock: lockOf(d) })) }, stream(mix(SEED, wr.id + 1000, rolls[wr.id] || 0)), { role, mobMix, doorLevel, flags: HAZ, sky: SKY });
+      const room = buildRoom({ ...wr, doors: wr.doors.map(d => ({ ...d, lock: lockOf(d) })) }, stream(mix(SEED, wr.id + 1000, rolls[wr.id] || 0)), { role, mobMix, doorLevel, flags: HAZ, sky: SKY, gate: GATE });
       if (wr.grants) room.grants = RELICS[['double-jump', 'air-dash', 'grapple-whip', 'ground-pound', 'light-halo'].indexOf(wr.grants)];
+      for (const d of room.doors) if (wr.doors.find(o => o.to === d.to).handle) d.handle = true;
       return room;
     } catch (e) {
       if (tries > 60) throw e;
@@ -139,22 +180,53 @@ function makeRoom(wr) {
 
 function build() {
   rs = (SEED * 2654435761) >>> 0 || 1;
-  const rooms = world.rooms.map(makeRoom);
+  gatePlan.clear();
+  let rooms = world.rooms.map(makeRoom);
+  // seals: up to three stashes in each region, on this region's relic and the later ones in turn
+  for (let b = 0; b < REGIONS; b++) {
+    const able = rooms.filter(r => r.region === b && r.sideEnds);
+    for (let i = able.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [able[i], able[j]] = [able[j], able[i]]; }
+    able.slice(0, b === REGIONS - 1 ? Math.min(2, Math.ceil(able.length / 2)) : 3).forEach((r, i) => gatePlan.set(r.id, RELICS[b + (i % (REGIONS - b))]));
+  }
+  rooms = rooms.map(r => (gatePlan.has(r.id) ? makeRoom(world.rooms[r.id]) : r));
+  console.log(`rooms with a side branch: ${rooms.filter(r => r.sideEnds).map(r => r.id + ':' + r.sideEnds).join(' ')}`);
+  console.log(`side branches with a stash: ${rooms.map(r => (r.stashes || []).length ? `${r.id}:${r.stashes.length}${r.gates ? 'g' : ''}` : '').filter(Boolean).join(' ')}`);
   // Guarded vaults stand where the kit puts arena gates (0.18 a room): no gates and no waves here,
   // just a heavier garrison, and a choice of three charms once the room is cleared.
-  const plain = rooms.filter(r => r.type === 'room' && r.mobs.length && r.doors.every(d => !d.lock));
+  // What the stashes hold. Behind a seal: a charm (a few in the whole tower), otherwise a chest.
+  // An open stash at the end of a long branch is where a vault keeps its altar.
+  let gifts = 0;
+  for (const r of rooms) {
+    const gated = (r.stashes || []).filter(o => o.gate !== undefined);
+    if (gated.length && gifts < 5 && r.type !== 'vault') { const o = gated[Math.floor(rnd() * gated.length)]; r.altar = [o.x, o.y]; r.gift = 1; o.used = true; gifts++; }
+  }
+  const plain = rooms.filter(r => r.type === 'room' && r.mobs.length && !r.gift && r.doors.every(d => !d.lock || d.lock === 'bar'));
+  const openStash = r => (r.stashes || []).find(o => o.gate === undefined);
   for (let b = 0; b < REGIONS; b++) {
     const mine = plain.filter(r => r.region === b && hops.get(r.id) > 1);
     const want = Math.max(1, Math.round(rooms.filter(r => r.region === b).length * 0.18));
-    for (let i = 0; i < want && mine.length; i++) {
-      const r = mine.splice(Math.floor(rnd() * mine.length), 1)[0];
+    // a plain room at the end of the line is always one, so no walk ends at nothing
+    const leaf = r => r.doors.length === 1;
+    for (let i = 0; (i < want || mine.some(leaf)) && mine.length; i++) {
+      const leaves = mine.filter(leaf), best = leaves.length ? leaves : mine.filter(openStash), from = best.length ? best : mine;
+      const r = from[Math.floor(rnd() * from.length)];
+      mine.splice(mine.indexOf(r), 1);
       r.type = 'vault';
-      const m = r.mobs[Math.floor(rnd() * r.mobs.length)];
-      r.altar = [m.x, m.y];
+      const st = openStash(r);
+      const near = st ? r.mobs.slice().sort((p, q) => Math.abs(p.x - st.x) + 2 * Math.abs(p.y - st.y) - Math.abs(q.x - st.x) - 2 * Math.abs(q.y - st.y))[0] : null;
+      const m = near || r.mobs[Math.floor(rnd() * r.mobs.length)];
+      if (st) { r.altar = [st.x, st.y]; st.used = true; } else r.altar = [m.x, m.y];
       m.types = b === 0 ? ['charger', 'grunt', 'archer'] : ['brute', 'charger', 'archer'];
       m.ambush = false;
       for (const o of r.mobs) if (o !== m && o.types.length < 2) o.types.push(ROLE[weighted(mobMix)] || 'grunt');
     }
+  }
+
+  for (const r of rooms) {
+    const chests = (r.stashes || []).filter(o => !o.used).map(o => [o.x, o.y]);
+    if (chests.length) r.chests = chests;
+    delete r.stashes; delete r.sideEnds;
+    for (const m of r.mobs) delete m.guard;
   }
 
   // ---- checks --------------------------------------------------------------------
@@ -164,10 +236,35 @@ function build() {
     if (!back || back.side !== OPP[d.side]) { console.error(`door ${r.id}->${d.to} has no matching door`); process.exit(1); }
     if ((back.lock || null) !== (d.lock || null)) { console.error(`door ${r.id}->${d.to} lock mismatch`); process.exit(1); }
   }
+  // the climb can be finished: sweep from the start with barred doors opening only from their
+  // handle side and seals only for a relic in hand, taking each boss's relic as it is reached
+  {
+    const seen = new Set([0]), have = new Set(), open = new Set();
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const id of [...seen]) {
+        const r = rooms[id];
+        if (r.grants && !have.has(r.grants)) { have.add(r.grants); grew = true; }
+        for (const d of r.doors) {
+          const key = Math.min(id, d.to) + '-' + Math.max(id, d.to);
+          if (d.lock === 'bar' && d.handle && !open.has(key)) { open.add(key); grew = true; }
+          if ((d.lock === 'bar' && !open.has(key)) || ((d.lock || '').startsWith('seal:') && !have.has(d.lock.slice(5)))) continue;
+          if (!seen.has(d.to)) { seen.add(d.to); grew = true; }
+        }
+      }
+    }
+    if (seen.size !== rooms.length) { console.error(`rooms out of reach: ${rooms.filter(r => !seen.has(r.id)).map(r => r.id).join(', ')}`); process.exit(1); }
+    for (const r of rooms.filter(o => o.type === 'boss')) {
+      const before = rooms[r.doors[0].to];
+      if (!before.doors.some(d => rooms[d.to].type === 'save')) { console.error(`no shrine before the boss in room ${r.id}; try another --seed`); process.exit(1); }
+    }
+  }
 
   const count = t => rooms.filter(r => r.type === t).length;
   console.log(`\n${rooms.length} rooms: ${count('room')} plain, ${count('vault')} vault, ${count('save')} shrine, ${count('boss')} boss, ${count('reward')} reward, ${count('fast-travel')} waystone, ${count('transition')} transition`);
   console.log(`mobs placed: ${rooms.reduce((s, r) => s + r.mobs.reduce((a, m) => a + m.types.length, 0), 0)}`);
+  const gates = rooms.flatMap(r => (r.gates || []).map(o => o.lock.slice(5)));
+  console.log(`shortcuts: ${rooms.reduce((n, r) => n + r.doors.filter(d => d.handle).length, 0)}, sealed stashes: ${RELICS.slice(0, REGIONS).map(k => `${gates.filter(o => o === k).length} ${k}`).join(', ')}, charms behind seals: ${gifts}, chests: ${rooms.reduce((n, r) => n + (r.chests || []).length, 0)}`);
 
   // a fingerprint of the rooms: a save made in a differently built tower is not carried over
   let print = 2166136261;

@@ -5,7 +5,7 @@
 // waystone, altar and boss spot, and the ground every enemy pack stands on must be reachable, and
 // there must be no place you can get into but not out of. All locks are treated as open, crumbling
 // platforms as already fallen and timed spikes as always out, so no route depends on either;
-// hidden pockets stay walled up.
+// hidden pockets stay walled up. Chests and the charms behind seals must be reachable too.
 //
 //   node tools/check-world.js            every room
 //   node tools/check-world.js 3 5 17     only these rooms
@@ -23,7 +23,7 @@ const ids = process.argv.slice(2).map(Number);
   await pg.evaluate(() => {
     LAB.manual('tower');
     const Tw = LAB.Tower, G = LAB.G, p = G.player;
-    for (const room of WORLD.rooms) { Tw.s.dead[room.id] = 1; Tw.s.arenas[room.id] = 1; Tw.s.bosses[room.id] = 1; Tw.s.taken['a' + room.id] = Tw.s.taken['b' + room.id] = Tw.s.taken['r' + room.id] = 1; for (const d of room.doors) Tw.s.open[Tw.edge(room.id, d.to)] = 1; }
+    for (const room of WORLD.rooms) { Tw.s.dead[room.id] = 1; Tw.s.arenas[room.id] = 1; Tw.s.bosses[room.id] = 1; Tw.s.taken['a' + room.id] = Tw.s.taken['b' + room.id] = Tw.s.taken['r' + room.id] = 1; for (const d of room.doors) Tw.s.open[Tw.edge(room.id, d.to)] = 1; (room.gates || []).forEach((gt, k) => { Tw.s.open['g' + room.id + '.' + k] = 1; }); }
     Tw.save = () => {};
     let exitDoor = null, spiked = false;
     Tw.travel = d => { exitDoor = d; };
@@ -102,6 +102,7 @@ const ids = process.argv.slice(2).map(Number);
       const res = {};
       const marks = {};
       if (room.shrine) marks.shrine = room.shrine; if (room.waystone) marks.waystone = room.waystone; if (room.altar) marks.altar = room.altar; if (room.boss) marks.bossSpot = room.boss;
+      (room.chests || []).forEach((ch, i) => { marks['chest' + i] = ch; });
       (room.mobs || []).forEach((m, i) => { marks['pack' + i + '@' + m.x + ',' + m.y] = [m.x, m.y]; });      // enemies must stand where you can get at them
       for (const [name, k0] of Object.entries(starts)) {
         const seen = new Set([k0]), st = [k0], got = new Set();

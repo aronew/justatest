@@ -4,7 +4,7 @@
 
 const TILE = 64;
 const STEP = 34;                       // ledges this low are walked up without a jump
-const T = { AIR: 0, SOLID: 1, HALF: 2, ONEWAY: 3, SPIKE: 4, CRACK: 5, GATE: 6, SEAL: 7, SECRET: 8, TRAP: 9, CRUMB: 10 };
+const T = { AIR: 0, SOLID: 1, HALF: 2, ONEWAY: 3, SPIKE: 4, CRACK: 5, GATE: 6, SEAL: 7, SECRET: 8, TRAP: 9, CRUMB: 10, BAR: 11 };
 const TILE_CHARS = { '#': T.SOLID, '.': T.AIR, '=': T.ONEWAY, '/': T.HALF, '\\': T.HALF, '^': T.SPIKE, x: T.SECRET, t: T.TRAP, c: T.CRUMB };
 // One-way ledges and crumbling platforms: you land on them from above and pass through from below.
 const softTile = t => t === T.ONEWAY || t === T.CRUMB;

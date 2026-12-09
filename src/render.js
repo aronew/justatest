@@ -290,6 +290,21 @@ const Render = (() => {
       c.beginPath(); c.moveTo(x + 32, y + 14); c.lineTo(x + 48, y + 32); c.lineTo(x + 32, y + 50); c.lineTo(x + 16, y + 32); c.closePath(); c.stroke();
       return;
     }
+    if (t === T.BAR) {
+      // an iron grille; on the side it opens from, a heavy bar lies across it
+      const handle = Tower.barHandle(tx, ty);
+      c.fillStyle = '#07080c'; c.fillRect(x, y, TILE, TILE);
+      for (let px = x + 6; px < x + TILE; px += 20) {
+        c.fillStyle = '#4a4d5c'; c.fillRect(px, y, 8, TILE);
+        c.fillStyle = 'rgba(214,218,240,0.45)'; c.fillRect(px + 1, y, 2, TILE);
+      }
+      c.fillStyle = '#2b2c37'; c.fillRect(x, y + 28, TILE, 8);
+      if (handle && ty % 2 === 0) {
+        c.fillStyle = '#7a4a22'; c.fillRect(x - 4, y + 40, TILE + 8, 16);
+        c.fillStyle = `rgb(${COL.yellow})`; c.fillRect(x - 4, y + 40, TILE + 8, 3); c.fillRect(x + 26, y + 36, 12, 24);
+      }
+      return;
+    }
     const secret = t === T.SECRET;
     c.strokeStyle = secret ? 'rgba(0,0,0,0.5)' : 'rgba(255,214,150,0.9)';
     c.lineWidth = secret ? 1.5 : 2.5; c.lineJoin = 'round';
@@ -429,6 +444,7 @@ const Render = (() => {
         else if (r.t === T.CRACK) blob(x, y, 60, 'orange', 0.2 + 0.08 * Math.sin(f * 0.09 + tx + r.y));
         else if (r.t === T.GATE) blob(x, y, 62, 'red', 0.42 + 0.1 * Math.sin(f * 0.2 + r.y));
         else if (r.t === T.SEAL) blob(x, y, 66, Tower.sealCol(tx, r.y), 0.36 + 0.12 * Math.sin(f * 0.06 + tx + r.y));
+        else if (r.t === T.BAR && Tower.barHandle(tx, r.y)) blob(x, y, 54, 'yellow', 0.22 + 0.08 * Math.sin(f * 0.07 + r.y));
       }
     }
     for (const l of rt.lamps) {

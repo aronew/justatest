@@ -94,12 +94,14 @@ const Tower = {
     for (const d of room.doors) {
       if (!d.cells) d.cells = this.plug(d);
       d.locked = !!d.lock && !s.open[this.edge(id, d.to)];
-      if (d.locked) for (const [x, y] of d.cells) Tiles.set(x, y, d.lock.startsWith('seal') ? T.SEAL : d.lock === 'secret' ? T.SECRET : T.CRACK);
+      if (d.locked) for (const [x, y] of d.cells) Tiles.set(x, y, d.lock.startsWith('seal') ? T.SEAL : d.lock === 'secret' ? T.SECRET : d.lock === 'bar' ? T.BAR : T.CRACK);
       else this.capFloorDoor(d);
     }
 
     // hidden pockets stay walled up until their wall is struck
     (room.secrets || []).forEach((sc, k) => { if (!s.open[`s${id}.${k}`]) for (const [x, y] of sc.cells) Tiles.set(x, y, T.SECRET); });
+    // a relic's seal across a side passage, with a stash behind it
+    (room.gates || []).forEach((gt, k) => { if (!s.open[`g${id}.${k}`]) for (const [x, y] of gt.cells) Tiles.set(x, y, T.SEAL); });
     // ...and the pocket behind it is found now, to be filled in once the room has been dressed
     rt.veils = {};
     (room.secrets || []).forEach((sc, k) => {
@@ -147,11 +149,12 @@ const Tower = {
           else this.spawnPack(sp, k, false);
         });
       }
-      if (room.type === 'reward' && !s.taken['r' + id]) this.placeAltar('charm', 'r' + id);
+      if ((room.type === 'reward' || room.gift) && !s.taken['r' + id]) this.placeAltar('charm', 'r' + id);
       // a vault's charms are offered once its garrison has been beaten, and stay until taken
       if (room.type === 'vault' && s.arenas[id] && !s.taken['a' + id]) this.placeAltar('charms', 'a' + id);
     }
     (room.secrets || []).forEach((sc, k) => { if (!s.taken[`c${id}.${k}`]) rt.props.push({ x: (sc.cache[0] + 0.5) * TILE, y: sc.cache[1] * TILE, kind: 'cache', key: `c${id}.${k}`, alive: true, seed: rand(TAU) }); });
+    (room.chests || []).forEach((ch, k) => { if (!s.taken[`t${id}.${k}`]) rt.props.push({ x: (ch[0] + 0.5) * TILE, y: ch[1] * TILE, kind: 'cache', key: `t${id}.${k}`, alive: true, seed: rand(TAU) }); });
     for (const pr of room.props) {
       const x = (pr.x + 0.5) * TILE, y = Tiles.groundBelow(x, pr.y * TILE - 40, 240);
       if (y !== null && Tiles.at(pr.x, Math.floor(y / TILE)) !== T.SPIKE) rt.props.push({ x, y, kind: pr.kind, alive: true, seed: rand(TAU) });
@@ -383,7 +386,7 @@ const Tower = {
       for (let tx = Math.floor((bx - b.hw) / TILE); tx <= Math.floor((bx + b.hw) / TILE); tx++) {
         if (tx < 0 || ty < 0 || tx >= Tiles.w || ty >= Tiles.h) continue;
         const t = Tiles.g[ty * Tiles.w + tx];
-        if (t === T.CRACK || t === T.SECRET || t === T.SEAL) this.strikeLock(tx, ty, p);
+        if (t === T.CRACK || t === T.SECRET || t === T.SEAL || t === T.BAR) this.strikeLock(tx, ty, p);
       }
     }
     for (const pr of rt.props) {
@@ -414,6 +417,19 @@ const Tower = {
   },
   strikeLock(tx, ty, p) {
     const d = this.room.doors.find(o => o.locked && o.cells.some(c => c[0] === tx && c[1] === ty));
+    const refuse = text => { if (p.hitIds.has(-1)) return; p.hitIds.add(-1); FX.armorHit((tx + 0.5) * TILE, (ty + 0.5) * TILE, p.facing); Sfx.clank(); this.say(text); };
+    const gk = d ? -1 : (this.room.gates || []).findIndex((gt, k) => !this.s.open[`g${this.room.id}.${k}`] && gt.cells.some(c => c[0] === tx && c[1] === ty));
+    if (gk >= 0) {
+      const gt = this.room.gates[gk], relic = gt.lock.slice(5);
+      if (!this.s.relics.includes(relic)) { refuse(`SEALED.  ${RELICS[relic].name} BREAKS THIS`); return; }
+      for (const [x, y] of gt.cells) { Tiles.set(x, y, T.AIR); FX.lockBreak((x + 0.5) * TILE, (y + 0.5) * TILE, RELICS[relic].col); }
+      this.s.open[`g${this.room.id}.${gk}`] = 1;
+      G.hitstop = Math.max(G.hitstop, 8);
+      FX.shake(0.6); FX.flashScreen(0.12, RELICS[relic].col); Sfx.breakWall();
+      p.moveHit = true;
+      this.save();
+      return;
+    }
     if (!d) {
       const k = (this.room.secrets || []).findIndex(sc => sc.cells.some(c => c[0] === tx && c[1] === ty));
       if (k < 0 || this.s.open[`s${this.room.id}.${k}`]) return;
@@ -430,18 +446,13 @@ const Tower = {
       this.save();
       return;
     }
-    const cx = (tx + 0.5) * TILE, cy = (ty + 0.5) * TILE;
     if (d.lock.startsWith('seal')) {
       const relic = d.lock.slice(5);
-      if (!this.s.relics.includes(relic)) {
-        if (!p.hitIds.has(-1)) {
-          p.hitIds.add(-1);
-          FX.armorHit(cx, cy, p.facing); Sfx.clank();
-          this.say(`SEALED.  ${RELICS[relic].name} BREAKS THIS`);
-        }
-        return;
-      }
+      if (!this.s.relics.includes(relic)) { refuse(`SEALED.  ${RELICS[relic].name} BREAKS THIS`); return; }
     }
+    // a barred door is a shortcut: it opens only from the side its bar is on
+    if (d.lock === 'bar' && !d.handle) { refuse('BARRED FROM THE OTHER SIDE'); return; }
+    if (d.lock === 'bar') Game.setBanner('SHORTCUT OPEN', 'THE BAR IS OFF THIS DOOR FOR GOOD', 130);
     for (const [x, y] of d.cells) { Tiles.set(x, y, T.AIR); FX.lockBreak((x + 0.5) * TILE, (y + 0.5) * TILE, d.lock.startsWith('seal') ? RELICS[d.lock.slice(5)].col : 'hot'); }
     d.locked = false;
     this.capFloorDoor(d);
@@ -452,8 +463,11 @@ const Tower = {
     p.moveHit = true;
     this.save();
   },
+  // Is this barred-door tile on the side the bar can be struck from?
+  barHandle(tx, ty) { return this.room.doors.some(o => o.locked && o.handle && o.cells.some(c => c[0] === tx && c[1] === ty)); },
   sealCol(tx, ty) {
-    const d = this.room.doors.find(o => o.locked && o.lock.startsWith('seal') && o.cells.some(c => c[0] === tx && c[1] === ty));
+    const hit = o => o.cells.some(c => c[0] === tx && c[1] === ty);
+    const d = this.room.doors.find(o => o.locked && o.lock.startsWith('seal') && hit(o)) || (this.room.gates || []).find(hit);
     return d ? RELICS[d.lock.slice(5)].col : 'orange';
   },
 

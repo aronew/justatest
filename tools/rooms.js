@@ -23,6 +23,8 @@
 //     passages there run through low buildings with flat roofs, and the sky is a way out for
 //     anything launched hard enough;
 //   - packs hold 1 to 5 (mostly 1 to 3), stand on flat ground and never within 7 tiles of a door.
+//   - the end of a storey beyond its last door or climb is a side branch: walled up, or ending
+//     in a stash (a chest, a vault's altar, or a charm behind a relic seal) with a pack on the way.
 //
 // tools/check-world.js proves each room with the game's own physics; build-world.js re-rolls
 // the ones that fail.
@@ -112,6 +114,33 @@ function buildRoom(wr, rnd, opt) {
       shafts.push({ up, lo, a, sw, kind });
       anchor(up, a - 1, a + sw, null); anchor(lo, a - 1, a + sw, null);
     });
+  }
+
+  // ---- ends of a storey that lead nowhere ---------------------------------------------
+  // A storey's doors and climbs mark the stretch a route passes along. What lies beyond is a
+  // side branch. A short one is an alcove; a longer one is either walled up or must be worth
+  // the walk, so it ends in a stash: a chest, a vault's altar, or a charm behind a relic seal.
+  const branches = [];
+  let sideEnds = 0;
+  if (!gentle) for (const s of S) {
+    const pts = [];
+    for (const d of doors) if (d.cy === s.cy) pts.push(...(d.side === 'L' ? [0] : d.side === 'R' ? [TW - 1] : [d.cx * CW + DOOR_X, d.cx * CW + DOOR_X + 3]));
+    for (const sh of shafts) if (sh.up === s || sh.lo === s) pts.push(sh.a, sh.a + sh.sw - 1);
+    if (!pts.length) continue;
+    const lo = Math.min(...pts), hi = Math.max(...pts);
+    s.thru = [lo, hi];
+    for (const side of ['L', 'R']) {
+      if (secret && secret.s === s && secret.side === side) continue;
+      const L = side === 'L', end = L ? s.wl : TW - 1 - s.wr, len = L ? lo - end : end - hi;
+      if (len < 8) continue;
+      const wall = len < 20 && chance(0.5), back = rint(4, 6);
+      const gate = opt.gate ? opt.gate(wr.id, sideEnds++) : null;
+      if (wall && !gate) { if (L) s.wl = lo - back; else s.wr = TW - 1 - hi - back; continue; }
+      anchor(s, L ? end : end - 7, L ? end + 7 : end, null);
+      reserve(s.resA, L ? end : end - 7, L ? end + 7 : end);
+      branches.push({ s, L, end, gate, gx: L ? end + 5 : end - 5, from: L ? lo : hi });
+      if (L) s.thru[0] = end; else s.thru[1] = end;
+    }
   }
 
   // a room with crumbling platforms keeps a flat stretch for their pit
@@ -318,6 +347,7 @@ function buildRoom(wr, rnd, opt) {
     for (const s of S) for (const sg of s.segs) {
       if (chamberOnly && !sg.cham) continue;
       for (let x = sg.a; x + len - 1 <= sg.b; x++) {
+        if (s.thru && (x < s.thru[0] - 1 || x + len - 1 > s.thru[1] + 1)) continue;      // not in an alcove that leads nowhere
         let f = flatFloor(s, x, x + len - 1);
         for (let i = -1; i <= len && f; i++) if (s.resF[x + i] || (airToo && s.resA[x + i])) f = false;
         if (f) ok.push([s, x]);
@@ -441,6 +471,33 @@ function buildRoom(wr, rnd, opt) {
     }
   }
 
+  // ---- stashes at the ends of the branches, and the seals in front of some ------------
+  for (const br of branches) {
+    const { s, L, end, gx } = br, x = L ? end + 2 : end - 2, f = s.F[x];
+    if (get(x, f) !== '#' || !air(x - 1, f - 3, x + 1, f - 1)) throw new Error('no floor for a stash');
+    const st = { x, y: f };
+    if (br.gate) {
+      // a doorway four tiles tall in a wall across the passage, filled by the seal
+      const gf = s.F[gx];
+      if (gf !== f) throw new Error('stash floor not flat');
+      fill(gx, s.y0, gx, gf - 5, '#');
+      const cells = [];
+      for (let y = gf - 4; y <= gf - 1; y++) { if (get(gx, y) !== '.') throw new Error('seal blocked'); cells.push([gx, y]); }
+      // nothing else may lead in
+      const seen = new Set(), todo = [[x, f - 1]];
+      while (todo.length) {
+        const [cx, cy] = todo.pop(), k = cx + ',' + cy;
+        if (!inb(cx, cy) || seen.has(k) || g[cy][cx] === '#' || cx === gx) continue;
+        if (L ? cx > gx : cx < gx) throw new Error('seal can be walked round');
+        seen.add(k); todo.push([cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]);
+      }
+      (room.gates = room.gates || []).push({ cells, lock: br.gate });
+      st.gate = room.gates.length - 1;
+    }
+    br.at = st;
+    (room.stashes = room.stashes || []).push(st);
+  }
+
   // ---- checks on the shell -----------------------------------------------------------
   for (let y = 0; y < TH; y++) for (const x of [0, TW - 1]) {
     const door = outDoors.some(d => (d.side === 'L' ? x === 0 : d.side === 'R' && x === TW - 1) && y >= d.ty && y < d.ty + 4);
@@ -479,10 +536,13 @@ function buildRoom(wr, rnd, opt) {
   if (boss) { room.boss = nearest(0.68, 0.9); room.altar = nearest(0.5, 0.9); }
   if (type === 'start') { const far = doors.some(d => d.side === 'L') && !doors.some(d => d.side === 'R'); room.spawn = nearest(far ? 0.8 : 0.2, 0.9); }
 
+  const onStorey = (s, st) => s[1] - 1 >= st.y0 && s[1] - 1 < st.y0 + CH;
+  const sealed = s => branches.some(br => br.gate && onStorey(s, br.s) && (br.L ? s[0] <= br.gx + 1 : s[0] >= br.gx - 1));
+  const inBranch = (s, br) => onStorey(s, br.s) && (br.L ? s[0] < br.from - 2 : s[0] > br.from + 2);
   if (!calm) {
     for (let cy = 0; cy < h; cy++) for (let cx = 0; cx < w; cx++) {
       const here = s => s[0] >= cx * CW && s[0] < (cx + 1) * CW && s[1] - 1 >= cy * CH && s[1] - 1 < (cy + 1) * CH;
-      let mine = ground.filter(s => here(s) && doorDist(s) >= 7 && solidRun(s) >= 4);
+      let mine = ground.filter(s => here(s) && doorDist(s) >= 7 && solidRun(s) >= 4 && !sealed(s));
       const roomy = mine.filter(s => s[3] >= 6);
       if (roomy.length >= 3) mine = roomy;
       if (!mine.length) continue;
@@ -499,6 +559,21 @@ function buildRoom(wr, rnd, opt) {
       }
     }
   }
+  // no room stands empty
+  if (!calm && type !== 'start' && !room.mobs.length) {
+    const mine = ground.filter(s => doorDist(s) >= 7 && solidRun(s) >= 4 && !sealed(s));
+    if (mine.length) { const s = pick(mine); room.mobs.push({ x: s[0], y: s[1], types: Array.from({ length: rint(1, 2) }, () => opt.role(weighted(opt.mobMix))), ambush: false }); }
+  }
+  // an open stash has a pack standing between it and the way in
+  for (const br of branches) {
+    if (br.gate || room.mobs.some(m => inBranch([m.x, m.y], br))) continue;
+    const mine = ground.filter(s => inBranch(s, br) && solidRun(s) >= 4 && Math.abs(s[0] - br.at.x) >= 4 && doorDist(s) >= 7 && !room.mobs.some(m => Math.abs(m.x - s[0]) < 6 && Math.abs(m.y - s[1]) < 4));
+    if (!mine.length) continue;
+    const s = pick(mine);
+    let brutes = 0;
+    const types = Array.from({ length: Math.min(rint(2, 3), Math.max(1, solidRun(s) >> 1)) }, () => opt.role(weighted(opt.mobMix))).map(t => (t === 'brute' && brutes++ ? 'grunt' : t));
+    room.mobs.push({ x: s[0], y: s[1], types, ambush: false, guard: true });
+  }
   // candles and urns on the floors, lamps hanging in the vaults
   for (let cy = 0; cy < h; cy++) for (let cx = 0; cx < w; cx++) {
     const mine = stand.filter(s => s[2] === '#' && s[0] >= cx * CW && s[0] < (cx + 1) * CW && s[1] - 1 >= cy * CH && s[1] - 1 < (cy + 1) * CH && doorDist(s) >= 3);
@@ -506,7 +581,7 @@ function buildRoom(wr, rnd, opt) {
     for (let k = 0; k < n && mine.length; k++) {
       const s = pick(mine);
       if (room.props.some(p => Math.abs(p.x - s[0]) < 2 && p.y === s[1])) continue;
-      if ([room.shrine, room.waystone, room.altar, room.boss, room.spawn].some(p => p && Math.abs(p[0] - s[0]) < 2 && p[1] === s[1])) continue;
+      if ([room.shrine, room.waystone, room.altar, room.boss, room.spawn, ...(room.stashes || []).map(o => [o.x, o.y])].some(p => p && Math.abs(p[0] - s[0]) < 2 && p[1] === s[1])) continue;
       room.props.push({ x: s[0], y: s[1], kind: chance(0.5) ? 'candle' : 'urn' });
     }
     for (let k = 0; k < 2; k++) {
@@ -515,6 +590,7 @@ function buildRoom(wr, rnd, opt) {
       if (y > cy * CH && y < cy * CH + 6 && air(x, y, x, y + 4) && !room.lamps.some(l => Math.abs(l[0] - x) < 5 && Math.abs(l[1] - y) < 5)) room.lamps.push([x, y + 1]);
     }
   }
+  if (sideEnds) room.sideEnds = sideEnds;
   if (!room.secrets.length) delete room.secrets;
   if (sky) room.sky = true;
 
