@@ -21,14 +21,15 @@ const Tower = {
 
   // ---- saved state -------------------------------------------------------
   fresh() {
-    return { seed: WORLD.seed, cp: null, visited: {}, dead: {}, arenas: {}, bosses: {}, open: {}, taken: {}, ways: {}, charms: [], relics: [], deaths: 0, kos: 0, secrets: 0, won: false };
+    return { build: WORLD.build, cp: null, visited: {}, dead: {}, arenas: {}, bosses: {}, open: {}, taken: {}, ways: {}, charms: [], relics: [], deaths: 0, kos: 0, secrets: 0, won: false };
   },
   read() {
-    try { const j = JSON.parse(localStorage.getItem(SAVE_KEY)); if (j && j.seed === WORLD.seed) return Object.assign(this.fresh(), j); } catch (e) { /* no storage */ }
+    try { const j = JSON.parse(localStorage.getItem(SAVE_KEY)); if (j && j.build === WORLD.build) return Object.assign(this.fresh(), j); } catch (e) { /* no storage */ }
     return null;
   },
   hasSave() { return !!this.read(); },
-  save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.s)); } catch (e) { /* storage may be unavailable */ } },
+  // nothing is saved by the tower that idles behind the title screen
+  save() { if (!G.started) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.s)); } catch (e) { /* storage may be unavailable */ } },
   wipe() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* ignore */ } this.s = null; },
 
   // ---- entering and leaving the tower -------------------------------------

@@ -623,8 +623,9 @@ const Game = {
 
   start(mode, fresh) {
     Sfx.init();
-    if (mode && (mode !== G.mode || !G.started || fresh)) this.startRun(mode);
+    const run = mode && (mode !== G.mode || !G.started || fresh);
     G.started = true; G.paused = false;
+    if (run) this.startRun(mode);
     document.getElementById('start').classList.add('hidden');
     G.last = performance.now();
   },
@@ -668,7 +669,7 @@ window.addEventListener('DOMContentLoaded', () => {
 // Hooks for automated checks: step the game by hand and read its state.
 window.LAB = {
   G, FX, Input, Game, Tower, Tiles,
-  manual(mode = 'waves') { G.manual = true; Game.startRun(mode); G.started = true; document.getElementById('start').classList.add('hidden'); },
+  manual(mode = 'waves') { G.manual = true; G.started = true; Game.startRun(mode); document.getElementById('start').classList.add('hidden'); },
   run(frames) { for (let i = 0; i < frames; i++) Game.advance(1); Render.frame(1); },
   press(action, frames = 2) { Input.set('key', action, true); this.run(frames); Input.set('key', action, false); },
 };
