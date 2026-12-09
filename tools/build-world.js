@@ -5,13 +5,18 @@
 //   node tools/build-world.js --kit <path to the kit's skill folder> [--seed 7] [--rooms 11] [--regions 2]
 //
 // The gothic-action-metroidvania-kit's world.js lays out the room graph (regions, door-matched
-// rooms on a 24x13 chunk grid, loops, save / boss / fast-travel rooms, ability locks and reward
-// pockets). tools/rooms.js then cuts every room out of solid stone following the kit's level
-// notes. The kit's script is copied to a temp folder and retuned a little for this game:
+// rooms on a 24x13 chunk grid, loops, save / boss / fast-travel rooms, ability locks, reward
+// pockets and L-shaped rooms), and its room.js carves every room chunk by chunk and checks it
+// against its jump envelope. tools/rooms.js then dresses each carved room for this game (doors,
+// sealed alcoves, hidden pockets, chests, hazards, packs, shrines). The kit's scripts are copied
+// to a temp folder and retuned a little for this game:
 //   * region 1 runs along the ground with rooms up to two chunks tall, later regions climb,
 //   * rooms are capped at 8 chunks, and boss rooms are 3x1 halls,
 //   * a shrine hangs off the room before each boss, and none beyond a boss,
-//   * loops are closed between rooms at very different depths and become barred shortcut doors.
+//   * loops are closed between rooms at very different depths and become barred shortcut doors,
+//   * a boss hall has one level floor,
+//   * every door of a room must reach every other door, not only the doors from one start.
+// --dump <folder> keeps each carved room as the kit wrote it, for a look at what it made.
 // Nothing from the kit is committed; only the generated world is.
 // Afterwards run tools/check-world.js, which proves every door can be reached.
 
@@ -63,6 +68,22 @@ patch('world.js', [
     `cand.sort(() => r() - 0.5);
   const dep = new Map([[entry[b], 0]]); for (const q = [entry[b]]; q.length;) { const u = q.shift(); for (const dd of rooms[u].doors) if (!dep.has(dd.to)) { dep.set(dd.to, dep.get(u) + 1); q.push(dd.to); } }
   while (got < want) { let best = null, far = 1; for (const c of cand) { if (rooms[c[0].id].doors.some(d => d.to === c[3].id)) continue; const n = Math.abs(dep.get(c[0].id) - dep.get(c[3].id)); if (n > far) { far = n; best = c; } } if (!best) break; link(...best).loop = far; got++; } }`, 'loops that are worth a shortcut'],
+]);
+
+// room.js: hand over the cells its movement check reached, and never draw into a chunk that is left out
+patch('room.js', [
+  // The kit joins the doors starting from one of them, which leaves rooms you can drop through
+  // but not climb back up. Here every door must reach every other: its repair ladders are built
+  // for each start in turn, and a room that still fails is rolled again.
+  [`let START = null; function reach() { const seen = new Set(); const startD = START = doorCells.find(`, `let START = null, FROM = null; function reach() { const seen = new Set(); const startD = START = FROM || doorCells.find(`, 'a chosen start door'],
+  [`for (let it = 0; it < 12; it++) { const bad = doorCells.filter(d => !doorReached(d, S)); if (!bad.length) break; const d = bad[0];`,
+    `const everyDoor = () => { for (const f of doorCells) { FROM = f; S = reach(); if (doorCells.some(d => !doorReached(d, S))) return false; } return true; };
+for (let it = 0; it < 24; it++) { if (everyDoor()) break; const bad = doorCells.filter(d => !doorReached(d, S)); const d = bad[0];`, 'doors joined both ways'],
+  [`const standList = [...S].map(`, `let COMMON = null; if (!everyDoor()) S = COMMON = new Set(); else for (const f of doorCells) { FROM = f; const s = reach(); COMMON = COMMON ? new Set([...COMMON].filter(k => s.has(k))) : s; }
+const standList = [...S].map(`, 'the cells every door reaches'],
+  [`rowsTopDown: rows, entities: ents`, `rowsTopDown: rows, reach: [...(COMMON || S)], entities: ents`, 'the reached cells'],
+  [`let fb = enabled(cx, cy - 1) ? 0 : Math.min(boss ? 2 : 7, r.weighted(wt(RS.edgeFloor)))`, `let fb = enabled(cx, cy - 1) ? 0 : boss ? 2 : Math.min(7, r.weighted(wt(RS.edgeFloor)))`, 'a boss hall has one level floor'],
+  [`const set = (x, y, c) => { if (x >= 0 && y >= 0 && x < W && y < H) G[y][x] = c; };`, `const set = (x, y, c) => { if (x >= 0 && y >= 0 && x < W && y < H && G[y][x] !== ' ') G[y][x] = c; };`, 'left-out chunks stay solid'],
 ]);
 
 const run = (script, argv) => {
@@ -122,26 +143,37 @@ const weighted = entries => { let x = rnd() * entries.reduce((s, e) => s + e[1],
 // The kit's enemy roles mapped to this game's capsules.
 const ROLE = { shambler: 'grunt', archer: 'archer', charger: 'charger', swooper: 'swooper', leaper: 'hopper', 'lantern-caster': 'archer', brute: 'brute', reviver: 'grunt' };
 const mobMix = Object.entries(prof.roomContent.mobMix);
+const packSizes = Object.entries(prof.roomContent.mobsPerSpawner).map(([n, c]) => [Math.min(+n, 5), c]);
 const RELICS = ['skystep', 'stormcall', 'relic3', 'relic4', 'relic5'];          // one per region boss, in the kit's ability order
 const relicFor = lock => RELICS[['double-jump', 'air-dash', 'grapple-whip', 'ground-pound', 'light-halo'].indexOf(lock.slice(8))];
 
 // ---- rooms ---------------------------------------------------------------------
 const { buildRoom } = require('./rooms.js');
+// The kit carves the room. Every room and roll has its own seed, and the player here always has
+// a double jump, so that is the move set each room is sized and checked for.
+const carved = new Map();
+function kitRoom(id, roll) {
+  const key = id + ':' + roll;
+  if (!carved.has(key)) {
+    const f = path.join(tmp, 'room.json');
+    fs.rmSync(f, { force: true });
+    const out = run('room.js', ['--world', worldFile, '--id', id, '--seed', 1 + mix(SEED, id + 1000, roll) % 1000000, '--abilities', 'double', '--out', f]);
+    const m = /doors reachable\s+got (\d+)\/(\d+)/.exec(out);
+    carved.set(key, m && m[1] === m[2] && fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null);
+    if (args.dump && carved.get(key)) { fs.mkdirSync(args.dump, { recursive: true }); fs.writeFileSync(path.join(args.dump, `room-${id}-${roll}.json`), JSON.stringify(carved.get(key))); fs.writeFileSync(path.join(args.dump, `room-${id}-${roll}.txt`), out); }
+  }
+  return carved.get(key);
+}
 const hops = new Map([[0, 0]]);
 for (const q = [0]; q.length;) { const u = q.shift(); for (const d of world.rooms[u].doors) if (!hops.has(d.to)) { hops.set(d.to, hops.get(u) + 1); q.push(d.to); } }
 const mix = (a, b, c) => { let v = (a * 73856093) ^ (b * 19349663) ^ (c * 83492791) ^ 0x9e3779b9; v ^= v >>> 15; v = Math.imul(v, 0x2c1b3c6d); v ^= v >>> 12; v = Math.imul(v, 0x297a2d39); v ^= v >>> 15; return v >>> 0; };
 const stream = seed => { let v = seed || 1; return () => { v ^= v << 13; v >>>= 0; v ^= v >>> 17; v ^= v << 5; v >>>= 0; return v / 4294967296; }; };
-// Both rooms on a side door agree on how high its floor stands (a local row of the chunk).
-const doorLevel = (a, b) => {
-  if (world.rooms[a].type === 'boss' || world.rooms[b].type === 'boss') return 11;
-  return [11, 11, 11, 10, 10, 9, 9, 8][mix(SEED, Math.min(a, b), Math.max(a, b)) % 8];
-};
 // Hazards and secrets are shared out over the rooms that can hold them, at the kit's measured rates
 // (spikes are commoner here, since they are a way to win a fight).
 const HAZ = (() => {
   const r = stream(mix(SEED, 7, 7)), able = world.rooms.filter(o => o.type === 'room' || o.type === 'transition').map(o => o.id);
   const share = p => { const a = able.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return new Set(a.slice(0, Math.round(a.length * p))); };
-  const spikes = share(0.45), crumble = share(0.25), traps = share(0.18), secret = share(0.7);
+  const spikes = share(0.45), crumble = share(0.4), traps = share(0.2), secret = share(0.7);
   return id => ({ spikes: spikes.has(id) || crumble.has(id), crumble: crumble.has(id), traps: traps.has(id), secret: secret.has(id) });
 })();
 // Courtyards: rooms with no room built over them may stand open to the sky.
@@ -167,7 +199,9 @@ function makeRoom(wr) {
   const lockOf = d => (!d.lock ? null : d.lock.startsWith('ability:') ? 'seal:' + relicFor(d.lock) : d.lock === 'secret-facade' ? 'secret' : d.lock === 'bar' ? 'bar' : 'cracked');
   for (let tries = 0; ; tries++) {
     try {
-      const room = buildRoom({ ...wr, doors: wr.doors.map(d => ({ ...d, lock: lockOf(d) })) }, stream(mix(SEED, wr.id + 1000, rolls[wr.id] || 0)), { role, mobMix, doorLevel, flags: HAZ, sky: SKY, gate: GATE });
+      const kit = kitRoom(wr.id, rolls[wr.id] || 0);
+      if (!kit) throw new Error('the kit could not join the doors');
+      const room = buildRoom({ ...wr, doors: wr.doors.map(d => ({ ...d, lock: lockOf(d) })) }, kit, stream(mix(SEED, wr.id + 1000, rolls[wr.id] || 0)), { role, mobMix, packSizes, flags: HAZ, sky: SKY, gate: GATE });
       if (wr.grants) room.grants = RELICS[['double-jump', 'air-dash', 'grapple-whip', 'ground-pound', 'light-halo'].indexOf(wr.grants)];
       for (const d of room.doors) if (wr.doors.find(o => o.to === d.to).handle) d.handle = true;
       return room;
@@ -279,16 +313,21 @@ function build() {
 
 let rooms = build();
 if (args.prove) {
-  // run the proof, roll the rooms that fail again, and repeat
-  for (let round = 0; round < 12; round++) {
-    const r = spawnSync(process.execPath, [path.join(__dirname, 'check-world.js')], { encoding: 'utf8', env: process.env });
+  // Run the proof, roll the rooms that fail again, and repeat. Only the rolled rooms are checked
+  // again until they pass; then the whole tower is checked once more, since a new roll can move
+  // a seal or a vault to another room.
+  let only = null;
+  for (let round = 1; ; round++) {
+    const r = spawnSync(process.execPath, [path.join(__dirname, 'check-world.js'), ...(only || []).map(String)], { encoding: 'utf8', env: process.env });
     const bad = [...new Set([...r.stdout.matchAll(/^room (\d+) .*\n(?=   (?:from|CAN))/gm)].map(m => +m[1]))];
-    if (r.status === 0) { console.log('proof: every door reachable from every door'); break; }
+    if (r.status === 0 && !only) { console.log('proof: every door reachable from every door'); break; }
+    if (r.status === 0) { only = null; continue; }
     if (!bad.length) { console.error(r.stdout.slice(-2000), r.stderr); process.exit(1); }
-    console.log(`proof round ${round + 1}: rolling rooms ${bad.join(', ')} again`);
+    if (round > 40) { console.error('still failing after 40 rounds'); process.exit(1); }
+    console.log(`proof round ${round}: rolling rooms ${bad.join(', ')} again`);
     for (const id of bad) rolls[id] = (rolls[id] || 0) + 1;
     rooms = build();
-    if (round === 11) { console.error('still failing after 12 rounds'); process.exit(1); }
+    only = bad;
   }
 }
 const used = Object.entries(rolls).filter(e => e[1]).map(e => e.join(':')).join(',');

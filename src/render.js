@@ -789,6 +789,13 @@ const Render = (() => {
     let x0 = 1e9, x1 = -1e9, y1 = -1e9, y0 = 1e9;
     for (const r of WORLD.rooms) { x0 = Math.min(x0, r.x); x1 = Math.max(x1, r.x + r.w); y0 = Math.min(y0, r.y); y1 = Math.max(y1, r.y + r.h); }
     const rect = r => [M.x + (r.x - x0) * M.cw, M.y + (y1 - r.y - r.h) * M.ch, r.w * M.cw, r.h * M.ch];
+    // a room with a corner chunk left out is drawn chunk by chunk, so it shows as the L it is
+    const parts = r => {
+      if (!r.off) return [rect(r)];
+      const out = [];
+      for (let cx = 0; cx < r.w; cx++) for (let cy = 0; cy < r.h; cy++) if (!r.off.some(o => o[0] === cx && o[1] === cy)) out.push([M.x + (r.x + cx - x0) * M.cw, M.y + (y1 - r.y - cy - 1) * M.ch, M.cw, M.ch]);
+      return out;
+    };
     c.fillStyle = 'rgba(0,0,0,0.42)';
     box(M.x - 8, M.y - 8, (x1 - x0) * M.cw + 16, (y1 - y0) * M.ch + 16, 8); c.fill();
     const TYPE = { save: '120,255,150', boss: '255,56,46', 'fast-travel': '80,225,255', reward: '255,205,90', vault: '255,138,48' };
@@ -799,21 +806,30 @@ const Render = (() => {
     }
     c.lineWidth = 1;
     for (const [id, col] of seen) {
-      const [x, y, w, h] = rect(WORLD.rooms[id]);
       c.strokeStyle = rgba(col, col === 'white' ? 0.3 : 0.75);
-      c.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
+      for (const [x, y, w, h] of parts(WORLD.rooms[id])) c.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
     }
     for (const r of WORLD.rooms) {
       if (!s.visited[r.id]) continue;
-      const [x, y, w, h] = rect(r);
       const done = (r.type === 'arena' && s.arenas[r.id]) || (r.type === 'boss' && s.bosses[r.id]);
       c.fillStyle = TYPE[r.type] && !done ? `rgba(${TYPE[r.type]},0.8)` : 'rgba(205,210,230,0.5)';
-      c.fillRect(x + 1, y + 1, w - 2, h - 2);
+      for (const [x, y, w, h] of parts(r)) c.fillRect(x + (r.off ? 0 : 1), y + (r.off ? 0 : 1), w - (r.off ? 0 : 2), h - (r.off ? 0 : 2));
     }
-    const [x, y, w, h] = rect(cur);
-    c.fillStyle = '#fff'; c.fillRect(x + 1, y + 1, w - 2, h - 2);
+    c.fillStyle = '#fff';
+    for (const [x, y, w, h] of parts(cur)) c.fillRect(x + (cur.off ? 0 : 1), y + (cur.off ? 0 : 1), w - (cur.off ? 0 : 2), h - (cur.off ? 0 : 2));
     c.strokeStyle = `rgba(255,56,46,${0.6 + 0.4 * Math.sin(G.frame * 0.15)})`; c.lineWidth = 2;
-    c.strokeRect(x, y, w, h);
+    if (!cur.off) { const [x, y, w, h] = rect(cur); c.strokeRect(x, y, w, h); }
+    else for (const [x, y, w, h] of parts(cur)) {
+      // outline only the outer edges of the L
+      const cx = Math.round((x - M.x) / M.cw) + x0 - cur.x, cy = y1 - cur.y - 1 - Math.round((y - M.y) / M.ch);
+      const on = (a, b) => a >= 0 && b >= 0 && a < cur.w && b < cur.h && !cur.off.some(o => o[0] === a && o[1] === b);
+      c.beginPath();
+      if (!on(cx - 1, cy)) { c.moveTo(x, y); c.lineTo(x, y + h); }
+      if (!on(cx + 1, cy)) { c.moveTo(x + w, y); c.lineTo(x + w, y + h); }
+      if (!on(cx, cy + 1)) { c.moveTo(x, y); c.lineTo(x + w, y); }
+      if (!on(cx, cy - 1)) { c.moveTo(x, y + h); c.lineTo(x + w, y + h); }
+      c.stroke();
+    }
   }
 
   function drawBossBar(e) {

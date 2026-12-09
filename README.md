@@ -141,7 +141,7 @@ ticks for a hero that runs slower than this one, so one kit tick is 1.43 frames 
 
 ## The world is generated
 
-`src/world-data.js` is built by `tools/build-world.js` in two steps.
+`src/world-data.js` is built by `tools/build-world.js` in three steps.
 
 1. The gothic-action-metroidvania-kit skill's `world.js` lays out the room graph on its
    24 x 13 chunk grid: regions, door-matched rooms in the kit's measured size mix, loops,
@@ -159,32 +159,41 @@ ticks for a hero that runs slower than this one, so one kit tick is 1.43 frames 
    The build then sweeps the graph the way a player would (seals need their relic, bars
    open from one side) and fails unless every room can be reached and each boss has its
    shrine.
-2. `tools/rooms.js` cuts each room out of solid stone, to the shape the kit's
-   level-design notes measure:
-   - every storey gets a floor walk and a ceiling walk. Floors run flat for a few tiles
-     and then change level, mostly by one tile on 1:2 stairs, sometimes by a ledge with a
-     one-way lip. Ceilings alternate between low corridors (4 or 5 tiles of clearance) and
-     vaulted chambers. A room is an open hall, a warren of passages, or a mix;
-   - side doors are four tiles tall on a flat apron whose height both rooms agree on;
-     hatches are four tiles wide;
-   - chambers hold terraces with one sheer side, twin piers bridged by a one-way,
-     floating slabs, wall lips and hanging pillars. One-way platforms mostly bridge a gap
-     between two solids or hang off one wall, as they do in the kit's measurements;
-   - storeys are joined by a chimney (4 or 5 wide, rungs every 3 tiles, walls close
-     enough to kick up), a wider well, or an atrium that turns two storeys into one hall;
-   - rooms with nothing built over them may be courtyards, open to the sky;
-   - spikes (single tiles and short lines, flush or in a sunken pit), crumbling 3 x 1
-     platforms, timed spikes and hidden pockets are shared out over the rooms at about
-     the kit's measured rates;
-   - enemy packs hold 1 to 5 (mostly 1 to 3), stand on flat ground, never within 7 tiles
-     of a door, and four in ten wait in ambush. No room stands empty. Where the kit has
+2. The kit's `room.js` carves every room, chunk by chunk, the way its reference rooms
+   are built: a thin shell round the room, flat floors, blocks standing on the floor or
+   hanging from the ceiling, shelves out of the walls, dips, slabs with holes between
+   stacked chunks, hanging dividers between side-by-side chunks, ramps on one-tile steps,
+   one-way ladders in tall spaces, and spikes in some of the dips. Rooms of 2 x 2 chunks
+   or more may leave a corner chunk out, which makes L shapes (the map draws them so).
+   Side doors are four tiles tall and stand on their chunk's floor; hatches are four
+   tiles wide. The kit sizes all of it to a double jump, which the player here always
+   has, checks that the doors join with its own jump envelope, and repairs or re-rolls a
+   room where they do not. The tool makes that check stricter (every door must reach
+   every other door, not only the doors from one start) and gives boss halls a level
+   floor.
+3. `tools/rooms.js` dresses each carved room for this game without reshaping it:
+   - the chunks a walk between the doors passes through are the route. Every group of
+     chunks off the route is a side branch, and no branch ends at nothing: a stash stands
+     at its far end (a chest, or the room's vault altar) with a pack on the way;
+   - the rooms the world plan picks get a sealed pocket, three tiles wide and tall like
+     the kit's own secret pockets: its doorway is filled by a relic seal, with a charm or
+     a chest inside (up to three in the first region and two in the last, on that region's
+     relic and the later ones in turn). It is cut into solid rock beside a floor where
+     the room has rock thick enough (a thick wall, a left-out chunk), and is a small crypt
+     built on a flat floor where it has not. Hidden pockets behind false walls are made
+     the same way, in the rooms that have a place for one;
+   - some rooms get more spikes on the route (single tiles and short lines, flush or in a
+     sunken pit, since spikes are a way to win a fight here), timed spikes, or crumbling
+     platforms over spikes or beside a ledge. Nothing the kit built is taken away for
+     these, so no route depends on them;
+   - rooms with nothing built over them may be courtyards, with stretches of roof open
+     to the sky;
+   - the kit rolls the enemy spawners; each pack is moved to flat ground it can be
+     reached on, never within 7 tiles of a door, and more are rolled the same way up to
+     about four packs for every five chunks. No room stands empty. Where the kit has
      arena gates, this game has guarded vaults;
-   - no walk ends at nothing. A storey's doors and climbs mark the stretch a route passes
-     along; what lies beyond is a side branch. One of 8 tiles or more is either walled up
-     or ends in a stash with a pack on the way: a chest, the room's vault altar, or a
-     charm behind a relic seal (up to three sealed stashes in the first region and two in
-     the last, on that region's relic and the later ones in turn). Spikes keep to the
-     routes and to the way to a stash, never to an alcove with nothing in it.
+   - shrines, waystones, altars, bosses and the start stand on the widest flat floor
+     near the middle of their room.
 
 ```bash
 node tools/build-world.js --kit <path to the kit's skill folder> --seed 144 --prove
