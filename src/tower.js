@@ -234,9 +234,8 @@ const Tower = {
     const kill = this.killAt(e);
     if (e.pendingSplat && e.pendingSplat >= kill) return 1;
     if (!e.tumble) return 0;
-    const s = { x: e.x, y: e.y, vx: e.vx, vy: e.vy, hw: e.hw, h: e.h, hitstun: e.hitstun, launchV: e.launchV * (e.pendingSplat ? 0.7 : 1), tumble: true, floaty: e.floaty, grounded: false, ground: null, dropT: 0, passSoft: false, noStep: true };
-    const falls = !e.T.flier && !e.T.boss;          // these tumble until they land, however long that takes
-    for (let i = 1; i <= 110 && (s.hitstun > 0 || falls); i++) {
+    const s = { x: e.x, y: e.y, vx: e.vx, vy: e.vy, hw: e.hw, h: e.h, hitstun: e.hitstun, launchV: e.launchV * (e.pendingSplat ? 0.7 : 1), tumble: true, grounded: false, ground: null, dropT: 0, passSoft: false, noStep: true };
+    for (let i = 1; i <= 110 && s.hitstun > 0; i++) {
       launchStep(s);
       s.passSoft = Math.hypot(s.vx, s.vy) > 10;
       moveTiles(s);
