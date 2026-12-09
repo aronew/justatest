@@ -40,12 +40,12 @@ arena `R` restarts. In the dojo `R` resets the dummy, `1`-`4` set its damage to
 
 Ground control is immediate: top speed in three frames, a stop in four, and turning
 does not slide. Every jump rises fast under its own gravity and falls under a lighter
-one, and letting go of jump early makes a short hop. In tower rooms, pressing into a
+one, with a short hang at the top, and letting go of jump early makes a shorter hop. In tower rooms, pressing into a
 wall while falling slides down it, and jump kicks off it, up and away, and gives the
 air dash back. Two walls four or five tiles apart can be climbed with kicks alone, so
 shafts are quicker for a player who uses them than their rungs suggest. The numbers
 are in the `PHYS` table at the top of `src/fighter.js`; their shape (instant ground
-acceleration, split jump gravity, a capped rise on release, a short steering lock after
+acceleration, split jump gravity, a shorter rise on release, a short steering lock after
 a wall kick) follows the kit's movement notes.
 
 ## How the combat works
