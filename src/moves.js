@@ -6,6 +6,7 @@
 //   angle                    degrees above horizontal, in the attacker's facing
 //   box                      hitbox centre offset from the attacker's feet and half-extents
 //   power                    0..3, picks how big the effects and sounds are
+//   lift                     an aerial that hits an airborne target carries the attacker up at this speed
 
 const MOVES = {
   jab1: { name: 'jab1', startup: 2, active: 3, recovery: 7, dmg: 3, bkb: 3.2, kbg: 0.008, angle: 18, hitstop: 4,
@@ -22,9 +23,9 @@ const MOVES = {
     angle: 38, hitstop: 13, box: { cx: 64, cy: -50, hw: 74, hh: 48 }, lunge: 13.5, power: 3 },
 
   nair: { name: 'nair', air: true, startup: 3, active: 9, recovery: 6, dmg: 6, bkb: 6.5, kbg: 0.035, angle: 48, hitstop: 5,
-    box: { cx: 0, cy: -46, hw: 72, hh: 64 }, power: 1 },
+    box: { cx: 0, cy: -46, hw: 72, hh: 64 }, lift: -4.5, power: 1 },
   uair: { name: 'uair', air: true, startup: 3, active: 6, recovery: 8, dmg: 7, bkb: 9, kbg: 0.06, angle: 84, hitstop: 6,
-    box: { cx: 10, cy: -108, hw: 58, hh: 54 }, power: 1 },
+    box: { cx: 10, cy: -108, hw: 58, hh: 54 }, lift: -7.5, power: 1 },
   dive: { name: 'dive', air: true, startup: 7, active: 45, recovery: 10, dmg: 12, bkb: 10.5, kbg: 0.06, angle: -64, hitstop: 11,
     box: { cx: 16, cy: -34, hw: 42, hh: 50 }, power: 2 },
 };

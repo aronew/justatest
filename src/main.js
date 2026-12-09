@@ -168,6 +168,8 @@ const Game = {
         this.applyHit(p, e, m, c, dir, hx, hy);
         p.hitIds.add(e.id);
         p.moveHit = true;
+        // an aerial that connects with something in the air carries you up after it, so the next one reaches
+        if (m.lift && !p.grounded && !e.dead && !e.grounded && e.hitstun > 0 && p.vy > m.lift) { p.vy = m.lift; p.riseGrav = 0; }
         if (m.name === 'dive' && p.diving) {
           p.diving = false; p.diveRec = 12;
           p.vy = -10.5; p.vx = p.facing * 2.5;
@@ -211,6 +213,7 @@ const Game = {
     e.vx = vx; e.vy = vy;
     e.hitstun = Math.floor((8 + kb * 2.6) * (Charm.has('concussion') ? 1.3 : 1));
     e.tumble = tumble; e.state = 'hit'; e.flash = 9; e.idleT = 0;
+    e.floaty = tumble && !e.T.boss;
     e.jumps = e.T.jumps; e.boost = e.T.boost;
     e.rotV = tumble ? dir * (0.1 + kb * 0.012) : 0;
     if (!tumble) e.rot = 0;
@@ -512,6 +515,7 @@ const Game = {
     for (const e of G.enemies) if (e.hitstun > 0 || e.state === 'down' || e.state === 'getup') { anyStunned = true; break; }
     if (anyStunned) cb.idle = 0; else cb.idle++;
     if (cb.timer > 0) cb.timer--;
+    if (cb.count > 0 && cb.timer < 30 && G.enemies.some(e => e.tumble && e.hitstun > 0 && !e.grounded)) cb.timer = 30;   // a juggle is still one combo
     if (!this.comboAlive()) { if (cb.show > 0) cb.show--; else cb.count = 0; }
     if (G.koT > 0) G.koT--;
     if (G.multi.t > 0) G.multi.t--;

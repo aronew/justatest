@@ -446,7 +446,12 @@ function updateEnemy(e, p) {
     }
     const speed = Math.hypot(e.vx, e.vy);
     if (e.grounded) { e.hitstun--; e.vx *= 0.86; e.vy = 0; }
-    else launchStep(e);
+    else {
+      launchStep(e);
+      // Launched off its feet, an enemy tumbles until it lands: it cannot right itself in the air.
+      // (In the arena it still gets its recovery once it is past the edge of the stage.)
+      if (e.hitstun < 1 && e.tumble && !flier && !e.T.boss && (Tiles.on || (e.x > STAGE.x0 && e.x < STAGE.x1 && e.y <= STAGE.y))) e.hitstun = 1;
+    }
     e.passSoft = e.tumble && speed > 10;
     if (e.tumble) {
       e.rot += e.rotV;

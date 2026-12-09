@@ -15,7 +15,7 @@ const PHYS = {
   DASH_SPEED: 19, DASH_T: 11, DASH_CD: 22, DASH_DODGE: 9,
 };
 // Launch physics for whoever is in hit-stun.
-const LAUNCH = { DRAG_X: 0.978, DRAG_Y: 0.985, GRAV: 0.52, MAXFALL: 17, TUMBLE_KB: 8 };
+const LAUNCH = { DRAG_X: 0.978, DRAG_Y: 0.985, GRAV: 0.52, MAXFALL: 17, TUMBLE_KB: 8, HANG_V: 2.6, HANG: 0.45 };
 
 let nextFighterId = 1;
 
@@ -80,7 +80,8 @@ function moveAndCollide(f) {
 function launchStep(s) {
   s.hitstun--;
   s.vx *= LAUNCH.DRAG_X;
-  s.vy = s.vy * LAUNCH.DRAG_Y + LAUNCH.GRAV;
+  // a tumbling enemy hangs for a moment at the top of its arc, which is when the next hit is lined up
+  s.vy = s.vy * LAUNCH.DRAG_Y + (s.floaty && Math.abs(s.vy) < LAUNCH.HANG_V ? LAUNCH.GRAV * LAUNCH.HANG : LAUNCH.GRAV);
   if (s.vy > LAUNCH.MAXFALL) s.vy = LAUNCH.MAXFALL;
   if (s.launchV) s.launchV *= LAUNCH.DRAG_X;      // how much of the original knockback is left, for wall impacts
 }
@@ -108,7 +109,7 @@ function recoverStep(s) {
 // Frames until this launch carries an enemy past a blast line, or 0 if it survives.
 function predictKO(d) {
   if (Tiles.on) return Tower.predict(d);
-  const s = { x: d.x, y: d.y, vx: d.vx, vy: d.vy, hitstun: d.hitstun, jumps: d.jumps, boost: d.boost, drift: d.drift };
+  const s = { x: d.x, y: d.y, vx: d.vx, vy: d.vy, hitstun: d.hitstun, jumps: d.jumps, boost: d.boost, drift: d.drift, floaty: d.floaty };
   for (let i = 1; i <= 320; i++) {
     const py = s.y;
     if (s.hitstun > 0) launchStep(s); else recoverStep(s);
@@ -361,6 +362,11 @@ function runMove(p, ax) {
     if (m.power <= 1 && !m.air) {
       if (B.launch > 0) { startMove(p, 'launcher', ax); return true; }
       if (B.smash > 0) { startMove(p, 'smash', ax); return true; }
+    }
+    if (m.name === 'launcher' && !p.grounded && f >= endActive) {        // the launcher flows straight into an aerial
+      if (B.launch > 0) { startMove(p, 'uair', ax); return true; }
+      if (B.atk > 0) { startMove(p, 'nair', ax); return true; }
+      if (B.smash > 0) { startMove(p, 'dive', ax); return true; }
     }
     if ((m.name === 'launcher' || m.air) && B.jump > 0 && (p.jumps > 0 || p.wallT > 0) && !p.grounded) { endMove(p); doJump(p); return true; }
     if (!m.air && m.power <= 1 && B.jump > 0 && p.grounded && f >= endActive) { endMove(p); doJump(p); return true; }

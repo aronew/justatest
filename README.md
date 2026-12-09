@@ -58,6 +58,13 @@ a wall kick) follows the kit's movement notes.
   Jabs can be walked forward, a smash can creep while it charges, anything that
   connects cancels into a dash, and the tail of every recovery gives way to a dash or
   a jump, so a miss does not root you.
+- Juggling: an enemy launched off its feet tumbles until it lands and cannot right
+  itself in the air, and it hangs for a moment at the top of its arc. A launcher that
+  connects flows straight into an aerial, and an aerial that hits something in the air
+  carries you up after it, so up kicks chain without spending a jump. The combo counter
+  keeps running for as long as the enemy stays in the air. Swoopers and bosses still
+  recover in the air, and in the arena an enemy past the edge of the stage gets its
+  recovery.
 - **The rift** is the spell. Landed hits fill the blue bar (2 to 6 a hit, more for
   heavier moves) and every kill drops a mote worth 8. A cast costs half the bar and can
   interrupt anything you are doing: the room darkens, one cut crosses everything in
