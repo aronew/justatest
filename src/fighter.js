@@ -1,17 +1,21 @@
 'use strict';
 // Shared fighter physics and the player controller.
 
-// The shape follows the kit's movement notes: ground control is instant, every jump rises
-// under its own high gravity and falls under a lower one (a fast rise, a readable fall),
-// letting go of jump caps the rise for a short hop, and walls can be slid down and kicked off.
+// The shape follows the kit's movement notes: ground control is instant, and every jump rises
+// under its own high gravity and falls under a lower one. Holding jump floats the top of the
+// arc: while the button is down and the rise has slowed below HOLD_V, gravity drops to
+// HOLD_GRAV. A tap rises under the full gravity all the way, so it is a short, fixed hop.
+// Letting go never touches the speed. Walls can be slid down and kicked off.
+// The kit's numbers are scaled by this hero's pace (it runs 1.4 times faster than the kit's).
 const PHYS = {
-  GRAV: 0.78, MAXFALL: 17, FASTFALL: 25,
+  GRAV: 0.70, MAXFALL: 17, FASTFALL: 25,
   HANG_V: 2.4, HANG: 0.5,                // within this speed of the top of an arc, gravity is halved: a short hang
   RUN_MAX: 7.8, RUN_ACC: 3.4, STOP: 0.45, AIR_MAX: 7.6, AIR_ACC: 1.05, AIR_DRAG: 0.9,
-  JUMP: -20.4, JUMP_GRAV: 1.25,          // apex ~160 px (2.5 tiles) in 18 frames, 23 more to land
-  DJUMP: -17, DJUMP_GRAV: 0.95,          // apex ~150 px (2.3 tiles)
-  CUT_GRAV: 2.4,                         // rise gravity once jump is released early; the shortest hop is ~0.65 of a full one
-  WALL_JUMP: -19.5, WALL_GRAV: 1.0, WALL_PUSH: 11.5, WALL_LOCK: 9, WALL_SLIDE: 4.2, WALL_GRACE: 6, WALL_FALL: 0.86,   // a kick rises ~190 px and falls a little harder
+  JUMP: -23.7, JUMP_GRAV: 2.61,          // a tap peaks at 1.5 tiles, a held jump at 2.4
+  DJUMP: -18.9, DJUMP_GRAV: 1.33,        // a tap adds 1.95 tiles, a held one 2.5
+  HOLD_V: 9.8, HOLD_GRAV: 0.70,         // the float while jump is held
+  RISE_GRAV: 0.78,                       // the launcher's own rise
+  WALL_JUMP: -19.5, WALL_GRAV: 1.0, WALL_PUSH: 11.5, WALL_LOCK: 9, WALL_SLIDE: 4.2, WALL_GRACE: 6, WALL_FALL: 0.86, WALL_CUT: 2.4,   // a kick rises ~190 px and falls a little harder; released early it stops sooner
   DASH_SPEED: 19, DASH_T: 11, DASH_CD: 22, DASH_DODGE: 9,
 };
 // Launch physics for whoever is in hit-stun.
@@ -167,7 +171,10 @@ function doJump(p) {
   Input.consume('jump');
   if (air) { if (p.jumps <= 0) return false; p.jumps--; p.vy = PHYS.DJUMP; p.riseGrav = PHYS.DJUMP_GRAV; }
   else { p.jumps = p.airJumps; p.vy = PHYS.JUMP; p.riseGrav = PHYS.JUMP_GRAV; }
-  p.kicked = false;
+  p.kicked = false; p.wallLock = 0;
+  // A jump with a direction held takes that direction at once, so an air jump can turn you around.
+  const dir = (Input.held.right ? 1 : 0) - (Input.held.left ? 1 : 0);
+  if (dir) { p.vx = dir * Math.max(dir * p.vx, PHYS.AIR_MAX * p.speedMul); p.facing = p.move ? p.facing : dir; }
   p.grounded = false; p.coyote = 0; p.jumpHeld = true;
   p.sx = 0.78; p.sy = 1.25;
   FX.jumpDust(p.x, p.y, air);
@@ -342,7 +349,7 @@ function runMove(p, ax) {
 
   if (f === m.startup) {
     if (m.lunge) p.vx = p.facing * m.lunge * (1 + 0.35 * c);
-    if (m.rise && p.grounded) { p.vy = m.rise; p.riseGrav = 0; p.grounded = false; p.coyote = 0; p.jumps = p.airJumps; FX.jumpDust(p.x, p.y, false); }
+    if (m.rise && p.grounded) { p.vy = m.rise; p.riseGrav = PHYS.RISE_GRAV; p.jumpHeld = false; p.grounded = false; p.coyote = 0; p.jumps = p.airJumps; FX.jumpDust(p.x, p.y, false); }
     if (m.chargeable && c >= 1 && Tiles.on) Tower.stormShot(p);
     FX.swing(p, m, c);
     Sfx.swoosh(m.power);
@@ -478,14 +485,18 @@ function updatePlayer(p) {
 
     if (!p.grounded && gravity) {
       // Split gravity: a jump rises under its own high gravity until its apex, then everything falls the same.
+      // While jump is held the last part of the rise floats instead.
       if (p.vy >= 0) p.riseGrav = 0;
       const attacking = p.move && p.move.air && p.mf < p.move.startup + p.move.active;
       const diveFall = p.move && p.move.name === 'dive';
-      if (p.jumpHeld && !H.jump) { if (p.vy < 0) p.riseGrav = PHYS.CUT_GRAV; p.jumpHeld = false; }   // letting go early ends the rise sooner, without a jolt
+      if (p.jumpHeld && !H.jump) { if (p.kicked && p.vy < 0) p.riseGrav = PHYS.WALL_CUT; p.jumpHeld = false; }
       let grav = p.riseGrav || (attacking && p.vy > 0 ? PHYS.GRAV * 0.6 : PHYS.GRAV);     // aerials hang a little while they are out
+      const held = p.riseGrav && p.jumpHeld && !p.kicked, fast = -p.vy > PHYS.HOLD_V;
+      if (held && !fast) grav = PHYS.HOLD_GRAV;
       if (p.kicked) { if (!p.riseGrav && !attacking) grav = PHYS.WALL_FALL; }              // no hang after a wall kick, or one wall could be climbed
       else if (Math.abs(p.vy) < PHYS.HANG_V && !diveFall && !p.sliding) grav *= PHYS.HANG;
       p.vy += grav;
+      if (held && fast && -p.vy < PHYS.HOLD_V) p.vy = -PHYS.HOLD_V;      // the float starts exactly at its speed, whatever the frame step
       if (p.vy >= 0) p.jumpHeld = false;
       if (H.down && p.vy > 0 && !diveFall && !p.sliding) p.vy += 0.9;
       const cap = p.sliding ? PHYS.WALL_SLIDE : H.down ? PHYS.FASTFALL : PHYS.MAXFALL;

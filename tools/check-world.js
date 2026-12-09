@@ -75,7 +75,7 @@ const ids = process.argv.slice(2).map(Number);
           let still = 0, kd = sc.dir, kj = false;
           for (let f = 0; f < (sc.kick ? 260 : 170); f++) {
             const dirOn = sc.kick || (f >= (sc.from || 0) && f < (sc.until === undefined ? 999 : sc.until));
-            let jh = !!sc.jumps && sc.jumps.some(jf => f >= jf && f < jf + 18);
+            let jh = !!sc.jumps && sc.jumps.some(jf => f >= jf && f < jf + 26);      // held through the float
             if (sc.jumps && sc.jumps.includes(f + 1)) jh = false;                // release before the next press
             if (sc.kick) {
               // jump toward a wall, then kick off every wall touched, steering at the far side each time
