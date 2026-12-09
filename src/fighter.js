@@ -5,12 +5,13 @@
 // under its own high gravity and falls under a lower one (a fast rise, a readable fall),
 // letting go of jump caps the rise for a short hop, and walls can be slid down and kicked off.
 const PHYS = {
-  GRAV: 0.86, MAXFALL: 17, FASTFALL: 25,
+  GRAV: 0.78, MAXFALL: 17, FASTFALL: 25,
+  HANG_V: 2.4, HANG: 0.5,                // within this speed of the top of an arc, gravity is halved: a short hang
   RUN_MAX: 7.8, RUN_ACC: 3.4, STOP: 0.45, AIR_MAX: 7.6, AIR_ACC: 1.05, AIR_DRAG: 0.9,
-  JUMP: -21, JUMP_GRAV: 1.4,             // apex ~150 px (2.3 tiles) in 15 frames
-  DJUMP: -16.5, DJUMP_GRAV: 1.0,         // apex ~135 px (2.1 tiles) in 16 frames
-  HOP_CAP: -7.5,                         // rising speed left after releasing jump early
-  WALL_JUMP: -19.5, WALL_GRAV: 1.0, WALL_PUSH: 11.5, WALL_LOCK: 9, WALL_SLIDE: 4.2, WALL_GRACE: 6,   // a kick rises ~190 px
+  JUMP: -20.4, JUMP_GRAV: 1.25,          // apex ~160 px (2.5 tiles) in 18 frames, 23 more to land
+  DJUMP: -17, DJUMP_GRAV: 0.95,          // apex ~150 px (2.3 tiles)
+  CUT_GRAV: 2.4,                         // rise gravity once jump is released early; the shortest hop is ~0.65 of a full one
+  WALL_JUMP: -19.5, WALL_GRAV: 1.0, WALL_PUSH: 11.5, WALL_LOCK: 9, WALL_SLIDE: 4.2, WALL_GRACE: 6, WALL_FALL: 0.86,   // a kick rises ~190 px and falls a little harder
   DASH_SPEED: 19, DASH_T: 11, DASH_CD: 22, DASH_DODGE: 9,
 };
 // Launch physics for whoever is in hit-stun.
@@ -25,7 +26,7 @@ function makeFighter(x, y, opts) {
     hw: 22, h: 92, weight: 1,
     grounded: false, ground: null, justLanded: false, landSpeed: 0, hitWall: 0,
     coyote: 0, jumps: 2, airJumps: 1, boost: 0, jumped: 0, dropT: 0, jumpHeld: false, passSoft: false,
-    riseGrav: 0, wallDir: 0, wallT: 0, wallLock: 0, sliding: false,
+    riseGrav: 0, wallDir: 0, wallT: 0, wallLock: 0, sliding: false, kicked: false,
     mana: 0, manaPop: 0, rift: null,
     hitCeil: 0, wallV: 0, launchV: 0, speedMul: 1,
     dashT: 0, dashCd: 0, airDash: true, dashDir: 1, dodge: 0,
@@ -151,7 +152,7 @@ function wallJump(p) {
   const d = p.wallDir;
   p.vy = PHYS.WALL_JUMP; p.riseGrav = PHYS.WALL_GRAV;
   p.vx = -d * PHYS.WALL_PUSH; p.facing = -d;
-  p.wallLock = PHYS.WALL_LOCK; p.wallT = 0; p.sliding = false;
+  p.wallLock = PHYS.WALL_LOCK; p.wallT = 0; p.sliding = false; p.kicked = true;
   p.grounded = false; p.coyote = 0; p.jumpHeld = true; p.airDash = true; p.dashT = 0;
   p.sx = 0.78; p.sy = 1.25;
   if (G.mode === 'tower' && Tower.s) Tower.s.kicks = (Tower.s.kicks || 0) + 1;
@@ -166,6 +167,7 @@ function doJump(p) {
   Input.consume('jump');
   if (air) { if (p.jumps <= 0) return false; p.jumps--; p.vy = PHYS.DJUMP; p.riseGrav = PHYS.DJUMP_GRAV; }
   else { p.jumps = p.airJumps; p.vy = PHYS.JUMP; p.riseGrav = PHYS.JUMP_GRAV; }
+  p.kicked = false;
   p.grounded = false; p.coyote = 0; p.jumpHeld = true;
   p.sx = 0.78; p.sy = 1.25;
   FX.jumpDust(p.x, p.y, air);
@@ -478,15 +480,18 @@ function updatePlayer(p) {
       // Split gravity: a jump rises under its own high gravity until its apex, then everything falls the same.
       if (p.vy >= 0) p.riseGrav = 0;
       const attacking = p.move && p.move.air && p.mf < p.move.startup + p.move.active;
-      p.vy += p.riseGrav || (attacking && p.vy > 0 ? PHYS.GRAV * 0.6 : PHYS.GRAV);         // aerials hang a little while they are out
-      if (p.jumpHeld && !H.jump) { if (p.vy < PHYS.HOP_CAP) p.vy = PHYS.HOP_CAP; p.jumpHeld = false; }
-      if (p.vy >= 0) p.jumpHeld = false;
       const diveFall = p.move && p.move.name === 'dive';
+      if (p.jumpHeld && !H.jump) { if (p.vy < 0) p.riseGrav = PHYS.CUT_GRAV; p.jumpHeld = false; }   // letting go early ends the rise sooner, without a jolt
+      let grav = p.riseGrav || (attacking && p.vy > 0 ? PHYS.GRAV * 0.6 : PHYS.GRAV);     // aerials hang a little while they are out
+      if (p.kicked) { if (!p.riseGrav && !attacking) grav = PHYS.WALL_FALL; }              // no hang after a wall kick, or one wall could be climbed
+      else if (Math.abs(p.vy) < PHYS.HANG_V && !diveFall && !p.sliding) grav *= PHYS.HANG;
+      p.vy += grav;
+      if (p.vy >= 0) p.jumpHeld = false;
       if (H.down && p.vy > 0 && !diveFall && !p.sliding) p.vy += 0.9;
       const cap = p.sliding ? PHYS.WALL_SLIDE : H.down ? PHYS.FASTFALL : PHYS.MAXFALL;
       if (p.vy > cap && !diveFall) p.vy = cap;
     }
-    if (p.grounded && p.vy > 0) p.vy = 0;
+    if (p.grounded) { p.kicked = false; if (p.vy > 0) p.vy = 0; }
 
     moveAndCollide(p);
     if (p.hitWall && Tiles.on) p.vx = 0;
