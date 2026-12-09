@@ -1,0 +1,3 @@
+# test screenshots; the game draws everything on a canvas and ships no images
+qa/
+*.png
